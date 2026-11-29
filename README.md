@@ -46,14 +46,14 @@ Interface language: **Simplified Chinese**.
 
 ## Download and install
 
-The repository contains the upcoming **v1.6.4** update; see its [release notes](docs/releases/v1.6.4.md). The latest published download remains **v1.6.3** at [Releases](https://github.com/QiushanHuang/ScreenPilot/releases/latest).
+Download **v1.7.0** from [Releases](https://github.com/QiushanHuang/ScreenPilot/releases/tag/v1.7.0). See the [automatic reconnection release notes](docs/releases/v1.7.0.md).
 
 | Download | For |
 | --- | --- |
-| `ScreenPilot-1.6.3-macOS-arm64.dmg` | Apple Silicon Mac, macOS 14 or later; drag the app into Applications |
-| `ScreenPilot-1.6.3-macOS-arm64.zip` | The same Mac app in a ZIP archive |
-| `ScreenPilot-1.6.3-Windows.zip` | Ready-to-run Windows companion, Windows 10/11 with .NET Framework 4.8 |
-| `ScreenPilot-1.6.3-WindowsBridge-source.zip` | Windows source, build launcher and troubleshooting scripts |
+| `ScreenPilot-1.7.0-macOS-arm64.dmg` | Apple Silicon Mac, macOS 14 or later; drag the app into Applications |
+| `ScreenPilot-1.7.0-macOS-arm64.zip` | The same Mac app in a ZIP archive |
+| `ScreenPilot-1.7.0-Windows.zip` | Ready-to-run Windows companion, Windows 10/11 with .NET Framework 4.8 |
+| `ScreenPilot-1.7.0-WindowsBridge-source.zip` | Windows source, build launcher and troubleshooting scripts |
 | `SHA256SUMS.txt` | SHA-256 checksums for the downloadable packages |
 
 The Mac app is **ad-hoc signed, without Apple notarization or a Developer ID signature**.
@@ -108,7 +108,7 @@ Manual switching offers **保持 Mac 布局** or **移出 Mac 桌面**. The latt
 - **External displays:** DDC support depends on the monitor, active input, cable, dock and adapter. Hardware controls appear when the display can be identified and the relevant capability is available. If a control is unavailable, use software dimming or blackout; power commands are disabled for models with known problems.
 - **Blank/noisy screen:** stop automation, try restore-all, then use physical input selection or reconnect the display cable if necessary. After sending an input command, check that the intended computer’s picture appears.
 - **No shared-host buttons:** add your tested monitor configuration and rebuild the Mac app using [hardware setup](docs/hardware-setup.md).
-- **Pairing fails:** verify both LAN addresses, selected adapter, bridge process and OS firewall policy. Re-pair after an address/configuration change. Do not publish pairing codes.
+- **Pairing fails:** verify both LAN addresses, selected adapter, bridge process and OS firewall policy. After the first authenticated connection on 1.7.0, address changes are handled automatically when the paired hosts are reachable and the Windows name resolves on the LAN. Do not publish pairing codes.
 - **Diagnostics:** use **设置与诊断 → 诊断** on Mac or `Network-Diagnostics.cmd` on Windows. These are read-only network checks; an explicitly requested connectivity check may contact Apple. Inspect device identifiers and network addresses before sharing reports.
 - **Updates:** restore screens and quit the old app/Windows tray process before replacing the app files. Saved settings are retained. Do not run multiple tools that control the same monitor simultaneously during diagnosis.
 
@@ -147,7 +147,7 @@ python3 scripts/package-windows-bridge.py
 python3 -m unittest discover -s Tests -p 'test_*.py'
 ```
 
-On Windows, the source bundle also includes `Build-and-Run.cmd`. See [contributing and validation](CONTRIBUTING.md), [release notes](docs/releases/v1.6.3.md), and [branding](docs/branding.md).
+On Windows, the source bundle also includes `Build-and-Run.cmd`. See [contributing and validation](CONTRIBUTING.md), [release notes](docs/releases/v1.7.0.md), and [branding](docs/branding.md).
 
 Created and maintained by **[QiushanHuang · Qiushan](https://github.com/QiushanHuang)**.
 See [contributors](CONTRIBUTORS.md). Original code and artwork: **all rights reserved**; see [LICENSE](LICENSE). Device discovery incorporates [m1ddc](https://github.com/waydabber/m1ddc) at commit `04d949794102eb8df01ad3681afff6464a3eede2`, under its [MIT license](Vendor/m1ddc/LICENSE).
@@ -197,14 +197,14 @@ See [contributors](CONTRIBUTORS.md). Original code and artwork: **all rights res
 
 ### 下载与安装
 
-仓库源码已更新至待发布的 **v1.6.4**，详见[更新说明](docs/releases/v1.6.4.md)。[Releases](https://github.com/QiushanHuang/ScreenPilot/releases/latest) 当前提供的最新下载仍为 **v1.6.3**。
+从 [GitHub Releases](https://github.com/QiushanHuang/ScreenPilot/releases/tag/v1.7.0) 下载 **v1.7.0**。IP 变化后自动重连的条件与实测结果见[更新说明](docs/releases/v1.7.0.md)。
 
 | 文件 | 用途 |
 | --- | --- |
-| `ScreenPilot-1.6.3-macOS-arm64.dmg` | Apple Silicon Mac，macOS 14+；拖入 Applications 安装 |
-| `ScreenPilot-1.6.3-macOS-arm64.zip` | 相同 Mac 应用的 ZIP 包 |
-| `ScreenPilot-1.6.3-Windows.zip` | Windows 10/11 即用程序，需要 .NET Framework 4.8 |
-| `ScreenPilot-1.6.3-WindowsBridge-source.zip` | Windows 源码、构建启动器及诊断脚本 |
+| `ScreenPilot-1.7.0-macOS-arm64.dmg` | Apple Silicon Mac，macOS 14+；拖入 Applications 安装 |
+| `ScreenPilot-1.7.0-macOS-arm64.zip` | 相同 Mac 应用的 ZIP 包 |
+| `ScreenPilot-1.7.0-Windows.zip` | Windows 10/11 即用程序，需要 .NET Framework 4.8 |
+| `ScreenPilot-1.7.0-WindowsBridge-source.zip` | Windows 源码、构建启动器及诊断脚本 |
 | `SHA256SUMS.txt` | 下载文件的 SHA-256 校验值 |
 
 Mac 版本为 **ad-hoc 签名，未使用 Developer ID 签名、未经过 Apple 公证**；Windows 程序**未使用 Authenticode 签名**。系统阻止启动时，先确认下载来源和校验值；macOS 可在提供该选项时使用**系统设置 → 隐私与安全性 → 仍要打开**。受管理电脑若阻止启动，请联系管理员。
@@ -258,7 +258,7 @@ Mac 版本为 **ad-hoc 签名，未使用 Developer ID 签名、未经过 Apple 
 - **外屏：**DDC 能力与显示器、当前输入、线缆、扩展坞和转接器有关。设备身份与能力确认后会显示相应硬件控件；控件不可用时可使用软件调暗或黑屏。有已知电源问题的型号会停用电源命令。
 - **黑屏/雪花：** 先停止自动切换、尝试恢复全部；必要时使用实体输入选择或重插显示器线缆。发送切源命令后，确认屏幕已显示目标电脑的画面。
 - **没有主机切换按钮：** 按[硬件配置](docs/hardware-setup.md)添加已测试的显示器配置，并重新构建 Mac 应用。
-- **配对失败：** 检查两端地址、所选网卡、Windows 进程和系统防火墙策略；地址/配置改变后重新配对。不要公开配对码。
+- **配对失败：** 检查两端地址、所选网卡、Windows 进程和系统防火墙策略；两端升级至 1.7.0 并首次成功连接后，可在同一局域网内通过 Windows 主机名与原密钥自动重连。不要公开配对码。
 - **诊断：**Mac 使用**设置与诊断 → 诊断**，Windows 运行 `Network-Diagnostics.cmd`。网络检查为只读；主动执行连通性检查时可能访问 Apple。分享报告前检查设备标识和网络地址。
 - **更新：** 恢复屏幕并退出旧版应用/Windows 托盘进程后替换文件，保存的设置保留。排查时避免多个工具同时控制同一显示器。
 
@@ -297,6 +297,6 @@ python3 scripts/package-windows-bridge.py
 python3 -m unittest discover -s Tests -p 'test_*.py'
 ```
 
-Windows 源码包也提供 `Build-and-Run.cmd`。参见[贡献与验证](CONTRIBUTING.md)、[发布说明](docs/releases/v1.6.3.md)和 [Logo 设计](docs/branding.md)。
+Windows 源码包也提供 `Build-and-Run.cmd`。参见[贡献与验证](CONTRIBUTING.md)、[发布说明](docs/releases/v1.7.0.md)和 [Logo 设计](docs/branding.md)。
 
 作者与维护者：**[QiushanHuang · Qiushan](https://github.com/QiushanHuang)**，详见[贡献者](CONTRIBUTORS.md)。项目原创代码和图形**保留所有权利**，见 [LICENSE](LICENSE)。设备发现使用 [m1ddc](https://github.com/waydabber/m1ddc) 固定提交 `04d949794102eb8df01ad3681afff6464a3eede2`，保留其作者署名及 [MIT 许可](Vendor/m1ddc/LICENSE)。

@@ -8,8 +8,10 @@ import DisplayCore
     @Published var status="尚未连接 Windows"
     @Published var busy=false
     @Published var paused=UserDefaults.standard.bool(forKey:"bridge.paused") {
-        didSet { UserDefaults.standard.set(paused,forKey:"bridge.paused"); if paused { inFlight?.cancel();status="局域网联动已暂停" } else { status="局域网联动已恢复" } }
+        didSet { UserDefaults.standard.set(paused,forKey:"bridge.paused"); if paused { generation=UUID();inFlight?.cancel();status="局域网联动已暂停" } else { status="局域网联动已恢复" } }
     }
+    private var machine=BridgeDiscovery.label(UserDefaults.standard.string(forKey:"bridge.machine"))
+    private var generation=UUID()
     private var inFlight:Task<BridgeResponse,Error>?
     @Published private(set) var paired=false
     private let service="studio.qiushan.ScreenPilot.WindowsBridge"
@@ -28,6 +30,9 @@ import DisplayCore
                 result=SecItemAdd(attributes as CFDictionary,nil)
             }
             guard result==errSecSuccess else { throw BridgeFailure("无法将配对密钥保存到钥匙串（\(result)）") }
+            generation=UUID()
+            machine=nil
+            UserDefaults.standard.removeObject(forKey:"bridge.machine")
             host=pair.host; port=pair.port; paired=true
             UserDefaults.standard.set(host,forKey:"bridge.host"); UserDefaults.standard.set(port,forKey:"bridge.port")
             status="配对已保存，点击测试连接"
@@ -65,9 +70,44 @@ import DisplayCore
         guard !paused else { throw BridgeFailure("局域网联动已暂停") }
         guard !busy,paired,let key=readKey() else { throw BridgeFailure("请先在设置中配对 Windows 程序") }
         busy=true; defer { busy=false }
-        let host=self.host,port=self.port
-        let task=Task { try await BridgeClient.send(host:host,port:port,key:key,action:action) }
-        inFlight=task;defer { inFlight=nil }
-        return try await task.value
+        let old=host, currentGeneration=generation
+        let read:BridgeAction = action == .switchToMac ? .health : action
+
+        func exchange(_ address:String,_ request:BridgeAction) async throws -> BridgeResponse {
+            guard !paused,generation==currentGeneration else { throw CancellationError() }
+            let task=Task { try await BridgeClient.send(host:address,port:port,key:key,action:request) }
+            inFlight=task
+            defer { inFlight=nil }
+            let reply=try await task.value
+            guard !paused,generation==currentGeneration else { throw CancellationError() }
+            return reply
+        }
+
+        var address=old
+        let reply:BridgeResponse
+        do {
+            reply=try await exchange(old,read)
+        } catch {
+            guard !paused,generation==currentGeneration,let machine else { throw error }
+            var verified:(String,BridgeResponse)?
+            for candidate in await BridgeDiscovery.candidates(for:machine) where candidate != old {
+                if let response=try? await exchange(candidate,read) {
+                    verified=(candidate,response)
+                    break
+                }
+            }
+            guard let verified else { throw error }
+            (address,reply)=verified
+            host=address
+            UserDefaults.standard.set(address,forKey:"bridge.host")
+            ControlTrace.log("paired_address_rediscovered",operation:"network")
+        }
+        if let name=BridgeDiscovery.label(reply.machine),name != machine {
+            machine=name
+            UserDefaults.standard.set(name,forKey:"bridge.machine")
+        }
+        // A timed-out switch may already have executed. Retry only the read phase.
+        if action == .switchToMac { return try await exchange(address,.switchToMac) }
+        return reply
     }
 }

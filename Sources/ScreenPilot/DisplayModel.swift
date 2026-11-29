@@ -179,6 +179,7 @@ import DisplayCore
             }
             banner="硬件检测失败；黑屏和软件调暗仍可使用"
         }
+        if connectionRecoveryFailed { await reconcileFailedRecovery() }
         scanning=false
         if refreshQueued { refreshQueued=false; await refresh() }
     }
@@ -394,6 +395,24 @@ import DisplayCore
             monitorConnection()
         } catch { disconnectedDisplays.values.forEach { $0.error=error.localizedDescription }; connectionBusy=false }
     }
+    private func reconcileFailedRecovery() async {
+        guard connectionRecoveryFailed,!connectionBusy,
+              let lease=connection.lease,let data=try? Data(contentsOf:lease),
+              let saved=try? JSONDecoder().decode(TopologyLease.self,from:data),
+              let first=try? await connection.snapshot() else { return }
+        do { try await Task.sleep(nanoseconds:500_000_000) } catch { return }
+        guard let second=try? await connection.snapshot(),
+              connectionRecoveryFailed,!connectionBusy,connection.lease==lease,
+              RecoveryPolicy.outputsRecovered(saved:saved.displays,first:first,second:second) else { return }
+        for display in disconnectedDisplays.values { display.isDisconnected=false;display.error=nil }
+        connection.finish()
+        disconnectedDisplays.removeAll()
+        connectionUUIDs.removeAll()
+        connectionRecoveryFailed=false
+        connectionPreview=false
+        banner="所有屏幕已重新输出 · 已采用当前桌面排列"
+        ControlTrace.log("outputs_recovered_current_layout",operation:lease.deletingLastPathComponent().lastPathComponent)
+    }
     private func monitorConnection() {
         connectionMonitor?.cancel()
         connectionMonitor=Task { [weak self] in
@@ -409,6 +428,7 @@ import DisplayCore
                         self.connectionRecoveryFailed=true
                         self.disconnectedDisplays.values.forEach { $0.error=result.error ?? "恢复失败，请重试恢复或重新插拔线缆" }
                         self.banner="屏幕恢复未完成，请重试恢复"
+                        await self.refresh()
                     }
                     return
                 }

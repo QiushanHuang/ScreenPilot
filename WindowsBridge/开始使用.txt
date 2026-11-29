@@ -1,4 +1,4 @@
-屏幕管家 Windows 1.6.5
+屏幕管家 Windows 1.7.0
 
 1. 解压整个压缩包，双击 ScreenPilotBridge.exe。无需旧文件夹、编译器或管理员权限。
 2. 首次打开选择共享显示器（Mac HDMI 1 / Windows HDMI 2）。已有配置会自动保留。
@@ -25,3 +25,5 @@ https://github.com/QiushanHuang
 
 完整中英说明：https://github.com/QiushanHuang/ScreenPilot
 公开 Mac 包的主机联动需要本地验证映射，详见仓库硬件配置说明。
+
+两端升级后请先保持配对连接一次。Windows 使用原配对网卡，Mac 使用已验证的计算机名重新发现局域网地址。

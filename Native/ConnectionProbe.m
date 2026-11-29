@@ -109,6 +109,10 @@ int main(int argc,const char *argv[]) { @autoreleasepool {
             if([d[@"active"] boolValue] && !CGDisplayIsActive(display)) { e=configure(config,display,true); if(e) break; }
             if(restoringOffline) continue; // Reconnect first; layout is a separate transaction after enumeration.
             e=CGConfigureDisplayOrigin(config,display,[d[@"x"] intValue]-(int)anchorX,[d[@"y"] intValue]-(int)anchorY); if(e) break;
+            CGDisplayModeRef currentMode=CGDisplayCopyDisplayMode(display);
+            BOOL sameMode=currentMode && CGDisplayModeGetIODisplayModeID(currentMode)==[d[@"mode"] unsignedIntValue];
+            if(currentMode) CGDisplayModeRelease(currentMode);
+            if(sameMode) continue;
             CFArrayRef modes=CGDisplayCopyAllDisplayModes(display,NULL);
             if(modes) {
                 for(CFIndex i=0;i<CFArrayGetCount(modes);i++) {

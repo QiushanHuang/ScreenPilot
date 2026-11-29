@@ -45,8 +45,16 @@ do {
     try refreshLeaseTimestamp()
     // Reconnection and layout restoration must be separate transactions.
     var current=try call("snapshot")
-    if !same(current.displays) { _=try call("restore"); Thread.sleep(forTimeInterval:0.6); current=try call("snapshot") }
-    if !same(current.displays) { _=try call("restore"); Thread.sleep(forTimeInterval:0.3); current=try call("snapshot") }
+    for attempt in 0..<4 {
+        if same(current.displays) { break }
+        do { _=try call("restore") }
+        catch {
+            // WindowServer can reject a transaction while outputs are enumerating.
+            guard error.localizedDescription=="Commit failed: 1001",attempt<3 else { throw error }
+        }
+        Thread.sleep(forTimeInterval:0.6)
+        current=try call("snapshot")
+    }
     result=["ok":same(current.displays),"layoutRestored":same(current.displays)]
     if !same(current.displays) { result["error"]="屏幕已尝试连接，但布局尚未完全恢复" }
 } catch { result=["ok":false,"layoutRestored":false,"error":error.localizedDescription] }

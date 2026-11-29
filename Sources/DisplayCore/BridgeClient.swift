@@ -11,6 +11,7 @@ public struct BridgeResponse: Decodable, Sendable {
     public let ready:Bool?
     public let sent:Bool?
     public let error:String?
+    public let machine:String?
     public let arrivalID:String?
     public let arrivalTime:Double?
 }
@@ -18,7 +19,7 @@ public enum BridgeAction: Equatable,Sendable {
     case health, switchToMac, arrivals
     var method:String { self == .switchToMac ? "POST" : "GET" }
     var path:String { self == .health ? "/health" : self == .arrivals ? "/usb-arrival" : "/switch-to-mac" }
-    var timeout:TimeInterval { 8 }
+    var timeout:TimeInterval { self == .switchToMac ? 8 : 3 }
 }
 public enum BridgeClient {
     public static func send(host:String,port:Int,key:Data,action:BridgeAction) async throws -> BridgeResponse {

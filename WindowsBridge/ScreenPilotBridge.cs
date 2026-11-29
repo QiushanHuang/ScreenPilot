@@ -19,8 +19,8 @@ using Microsoft.Win32;
 [assembly: AssemblyProduct("ScreenPilot")]
 [assembly: AssemblyTitle("屏幕管家 · ScreenPilot")]
 [assembly: AssemblyDescription("显示器输入切换与 USB 局域网联动 · QiushanHuang")]
-[assembly: AssemblyVersion("1.6.5.0")]
-[assembly: AssemblyFileVersion("1.6.5.0")]
+[assembly: AssemblyVersion("1.7.0.0")]
+[assembly: AssemblyFileVersion("1.7.0.0")]
 
 public static partial class ScreenPilotBridge {
     const int Port=43871;
@@ -190,11 +190,62 @@ public static partial class ScreenPilotBridge {
             try {
                 if(settings.Key.Length!=32) settings.Key=ProtectedData.Unprotect(Convert.FromBase64String(settings.ProtectedKey),null,DataProtectionScope.CurrentUser);
                 if(settings.Key.Length!=32 || !PrivateIP(settings.ListenIP) || !PrivateIP(settings.MacIP)) throw new Exception("Network configuration unavailable");
-                var listener=new TcpListener(IPAddress.Parse(settings.ListenIP),Port);listener.Start(4);
-                NetworkStatus="网络服务："+settings.ListenIP+":"+Port;Log("server_started",settings.ListenIP);
-                while(true) using(var client=listener.AcceptTcpClient()) { try { Handle(client,settings); } catch(Exception e) { Log("network_error",e.GetType().Name); } }
+                ServeOnPairedAdapter(settings);
             } catch(Exception e) { NetworkStatus="网络服务不可用 · USB 自动切换暂停";Log("network_unavailable",e.GetType().Name); }
         });thread.IsBackground=true;thread.Start();
+    }
+    static volatile string ActiveListenIP;
+    static void ServeOnPairedAdapter(Settings settings) {
+        var pinPath=Path.Combine(ConfigDir,"network-adapter.txt");
+        var pin=File.Exists(pinPath)?File.ReadAllLines(pinPath):new string[0];
+        string adapter=pin.Length==2 && pin[0]==settings.ListenIP ? pin[1] : null;
+        string trustedMac=settings.MacIP;
+        TcpListener listener=null;
+        try {
+            while(true) {
+                try {
+                    UnicastIPAddressInformation chosen=null;
+                    foreach(var ni in NetworkInterface.GetAllNetworkInterfaces()) {
+                        if(ni.OperationalStatus!=OperationalStatus.Up || (adapter!=null && ni.Id!=adapter)) continue;
+                        foreach(var ip in ni.GetIPProperties().UnicastAddresses) {
+                            if(ip.Address.AddressFamily!=AddressFamily.InterNetwork || !PrivateIP(ip.Address.ToString())) continue;
+                            if(adapter==null && ip.Address.ToString()!=settings.ListenIP) continue;
+                            if(chosen==null || ip.Address.ToString()==settings.ListenIP) chosen=ip;
+                        }
+                        if(chosen!=null) {
+                            if(adapter==null) {
+                                adapter=ni.Id;
+                                File.WriteAllLines(pinPath,new string[]{settings.ListenIP,adapter});
+                            }
+                            break;
+                        }
+                    }
+                    string current=chosen==null?null:chosen.Address.ToString();
+                    if(listener!=null && current!=ActiveListenIP) { listener.Stop();listener=null;ActiveListenIP=null; }
+                    if(current==null) { NetworkStatus="等待配对网卡上线"; Thread.Sleep(2000);continue; }
+                    if(listener==null) {
+                        listener=new TcpListener(chosen.Address,Port);listener.Start(4);
+                        ActiveListenIP=current;NetworkStatus="网络服务："+current+":"+Port;Log("server_started",current);
+                    }
+                    if(!listener.Server.Poll(2000000,SelectMode.SelectRead)) continue;
+                    using(var client=listener.AcceptTcpClient()) {
+                        try { Handle(client,settings,chosen,ref trustedMac); }
+                        catch(Exception e) { Log("network_error",e.GetType().Name); }
+                    }
+                } catch(Exception e) {
+                    if(listener!=null) listener.Stop();listener=null;ActiveListenIP=null;
+                    NetworkStatus="等待局域网恢复";Log("listener_retry",e.GetType().Name);Thread.Sleep(5000);
+                }
+            }
+        } finally { if(listener!=null) listener.Stop();ActiveListenIP=null; }
+    }
+
+    static bool SameSubnet(IPAddress peer,UnicastIPAddressInformation local) {
+        var mask=local.IPv4Mask.GetAddressBytes();
+        var a=local.Address.GetAddressBytes();var b=peer.GetAddressBytes();
+        if(a.Length!=4 || b.Length!=4 || mask.Length!=4) return false;
+        for(int i=0;i<4;i++) if((a[i]&mask[i])!=(b[i]&mask[i])) return false;
+        return true;
     }
     static void Reply(NetworkStream stream,Settings settings,string nonce,int status,string body) {
         string signature=Sign(settings.Key,(nonce??"")+"\n"+status.ToString(CultureInfo.InvariantCulture)+"\n"+body);
@@ -202,9 +253,11 @@ public static partial class ScreenPilotBridge {
         string header="HTTP/1.1 "+status+" Result\r\nContent-Type: application/json\r\nContent-Length: "+bytes.Length+"\r\nX-SP-Response: "+signature+"\r\nConnection: close\r\n\r\n";
         byte[] head=Encoding.ASCII.GetBytes(header); stream.Write(head,0,head.Length); stream.Write(bytes,0,bytes.Length);
     }
-    static void Handle(TcpClient client,Settings settings) {
+    static void Handle(TcpClient client,Settings settings,UnicastIPAddressInformation local,ref string trustedMac) {
         var remote=client.Client.RemoteEndPoint as IPEndPoint;
-        if(remote==null || remote.Address.ToString()!=settings.MacIP) return;
+        if(remote==null || !PrivateIP(remote.Address.ToString())) return;
+        bool moved=remote.Address.ToString()!=trustedMac;
+        if(moved && !SameSubnet(remote.Address,local)) return;
         client.ReceiveTimeout=2000; client.SendTimeout=2000;
         using(var stream=client.GetStream()) {
             var bytes=new List<byte>(); int c;
@@ -227,12 +280,18 @@ public static partial class ScreenPilotBridge {
             string method=first[0],path=first[1];
             if(!((method=="GET"&&(path=="/health"||path=="/usb-arrival"))||(method=="POST"&&path=="/switch-to-mac"))) { Reply(stream,settings,nonce,404,"{\"ok\":false,\"error\":\"unknown_action\"}"); return; }
             if(!Authenticate(settings,method,path,stamp,nonce,signature,Now())) { Reply(stream,settings,nonce,403,"{\"ok\":false,\"error\":\"authentication_failed\"}"); return; }
+            if(moved) {
+                if(method!="GET") return;
+                trustedMac=remote.Address.ToString();
+                Log("paired_mac_reconnected",trustedMac);
+            }
+            string machine=System.Text.RegularExpressions.Regex.IsMatch(Environment.MachineName,@"^[a-zA-Z0-9-]{1,63}$") ? Environment.MachineName : "";
             if(method=="POST") SaveNonces(); // Persist only mutations; read-only polling has no side effects to replay.
             if(path=="/usb-arrival") {
-                lock(ArrivalLock) Reply(stream,settings,nonce,200,"{\"ok\":true,\"ready\":true,\"arrivalID\":\""+ArrivalID+"\",\"arrivalTime\":"+ArrivalTime.ToString(CultureInfo.InvariantCulture)+"}");
+                lock(ArrivalLock) Reply(stream,settings,nonce,200,"{\"ok\":true,\"ready\":true,\"machine\":\""+machine+"\",\"arrivalID\":\""+ArrivalID+"\",\"arrivalTime\":"+ArrivalTime.ToString(CultureInfo.InvariantCulture)+"}");
                 return;
             }
-            if(path=="/health") { Reply(stream,settings,nonce,200,"{\"ok\":true,\"ready\":true}"); return; }
+            if(path=="/health") { Reply(stream,settings,nonce,200,"{\"ok\":true,\"ready\":true,\"machine\":\""+machine+"\"}"); return; }
             bool sent=ExecuteWorker(); Reply(stream,settings,nonce,sent?200:502,sent?"{\"ok\":true,\"sent\":true}":"{\"ok\":false,\"error\":\"monitor_command_failed\"}");
         }
     }
