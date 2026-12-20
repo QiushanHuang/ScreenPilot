@@ -95,6 +95,10 @@ struct Dashboard: View {
                         } label: {
                             Label(store.outputRecovery.automaticallyRestores ? "停止输出 · 15 秒后恢复" : "停止输出 · 手动恢复",systemImage:"timer")
                         }.buttonStyle(.bordered).help("更改停止输出后的恢复方式")
+                        Button("睡眠模式") { Task { await store.onlyBuiltIn(sleep:true) } }
+                            .buttonStyle(.bordered)
+                            .disabled(store.scanning || store.connectionBusy || store.hostSwitchBusy || store.connectionRecoveryFailed || !store.displays.contains { $0.builtIn && !$0.isDisconnected })
+                            .help("外屏保持关闭，内置屏调至约 6%。Mac 继续运行")
                         Button("仅用内置屏") { Task { await store.onlyBuiltIn() } }
                             .buttonStyle(.bordered)
                             .disabled(store.scanning || store.connectionBusy || store.hostSwitchBusy || store.connectionRecoveryFailed || !store.displays.contains { $0.builtIn && !$0.isDisconnected })
@@ -136,7 +140,7 @@ struct Dashboard: View {
                         HStack {
                             VStack(alignment:.leading,spacing:4) {
                                 Text(d.title).font(.headline)
-                                Text(hostLayout==HostLayoutMode.disconnect.rawValue ? "切到 Windows 时移出 Mac 桌面" : "切到 Windows 时保持 Mac 布局")
+                                Text(hostLayout==HostLayoutMode.disconnect.rawValue ? "切到 Windows 时断开 Mac 输出" : "切到 Windows 时保持连接")
                                     .font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer()
@@ -215,12 +219,12 @@ struct Dashboard: View {
                 }
                 settingBlock("主机切换与布局",icon:"rectangle.3.group") {
                     HStack {
-                        Text("手动切到 Windows 时")
-                        InfoTip(title:"主机切换与布局",message:"USB 自动切换始终保持 Mac 布局。移出桌面可能重新排列窗口，切回前需要重连；兼容性取决于设备。")
+                        Text("切到 Windows 后")
+                        InfoTip(title:"主机切换与布局",message:"手动和 USB 自动切换共用此设置。保持连接时 Mac 仍向该屏输出，屏幕显示 Windows。断开后窗口可能重排，切回时自动重连。")
                         Spacer()
-                        Picker("手动切到 Windows 时",selection:$hostLayout) {
-                            Text("保持 Mac 布局").tag(HostLayoutMode.keep.rawValue)
-                            Text("移出 Mac 桌面").tag(HostLayoutMode.disconnect.rawValue)
+                        Picker("切到 Windows 后",selection:$hostLayout) {
+                            Text("保持连接").tag(HostLayoutMode.keep.rawValue)
+                            Text("断开 Mac 输出").tag(HostLayoutMode.disconnect.rawValue)
                         }.labelsHidden().pickerStyle(.segmented).frame(maxWidth:320)
                     }
                 }
@@ -376,7 +380,7 @@ struct DisplayCard: View {
                 HStack {
                     Text("主机切换").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                     Spacer()
-                    Text(layoutModeRaw==HostLayoutMode.disconnect.rawValue ? "移出 Mac 桌面" : "保持 Mac 布局").font(.caption).foregroundStyle(.secondary)
+                    Text(layoutModeRaw==HostLayoutMode.disconnect.rawValue ? "断开 Mac 输出" : "保持连接").font(.caption).foregroundStyle(.secondary)
                 }
                 HStack(spacing:10) {
                     Button { Task { await store.switchToWindows(display,mode:HostLayoutMode(rawValue:layoutModeRaw) ?? .keep) } } label: {

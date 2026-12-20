@@ -32,3 +32,15 @@ public struct BridgePollPolicy {
     public mutating func failed() { delay=min(30,delay*2) }
     public mutating func succeeded() { delay=2 }
 }
+
+/// Only for the live shortcut. Saved presets still require every identity to match.
+public struct InternalOnlyPlan {
+    public let targets:[OutputTarget]
+    public let overlays:[DeviceKey]
+    public static let sleepPercent=100.0 / 16
+    public init(external:[DeviceKey],live:[DeviceKey]) {
+        let safe=external.filter { UUID(uuidString:$0.uuid) != nil && ControlPolicy.canWrite($0,among:live) }
+        targets=safe.map { OutputTarget(uuid:$0.uuid,location:$0.location) }
+        overlays=external.filter { !safe.contains($0) }
+    }
+}

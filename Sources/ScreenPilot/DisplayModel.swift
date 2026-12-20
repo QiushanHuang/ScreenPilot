@@ -13,6 +13,7 @@ import DisplayCore
     @Published var frame: CGRect
     @Published var detail: String
     @Published var isMain: Bool
+    var stoppedInputs:[VerifiedInput]=[]
     @Published var isDisconnected = false
     @Published var mode: BrightnessMode = .software
     @Published var brightness: Double = 100
@@ -59,7 +60,8 @@ import DisplayCore
         return entries
     }()
     func verifiedInputs(for display: DisplayModel) -> [VerifiedInput] {
-        verifiedInputs.compactMap { $0.bound(to:display.key,vendor:CGDisplayVendorNumber(display.id),model:CGDisplayModelNumber(display.id),live:liveKeys) }
+        if display.isDisconnected { return display.stoppedInputs }
+        return verifiedInputs.compactMap { $0.bound(to:display.key,vendor:CGDisplayVendorNumber(display.id),model:CGDisplayModelNumber(display.id),live:liveKeys) }
     }
     let connection=ConnectionDriver()
     @Published var connectionUUIDs=Set<String>()
@@ -114,7 +116,8 @@ import DisplayCore
                     if gate.accept(id:reply.arrivalID,timestamp:reply.arrivalTime,now:Date().timeIntervalSince1970),
                        let display=self.displays.first(where:{ !self.verifiedInputs(for:$0).isEmpty }) {
                         self.inputAutomation.status="Windows 检测到键鼠接入，Mac 请求切到 HDMI 2"
-                        await self.switchToWindows(display,mode:.keep)
+                        let mode=HostLayoutMode(rawValue:UserDefaults.standard.string(forKey:"host.layoutMode") ?? "keep") ?? .keep
+                        await self.switchToWindows(display,mode:mode)
                     }
                 } catch { pollPolicy.failed(); self.inputAutomation.status="联动暂不可用："+error.localizedDescription+"（稍后重试）" }
             }
@@ -305,6 +308,7 @@ import DisplayCore
         do {
             try await connection.prepare()
             disconnectedDisplays[display.key.uuid]=display; connectionUUIDs.insert(display.key.uuid); connectionPreview=true
+            display.stoppedInputs=verifiedInputs(for:display)
             display.isDisconnected=true; restore(display)
             try await connection.disable(display.key.uuid)
             let mode=recovery ?? (fromHost ? .manual : outputRecovery)
@@ -342,21 +346,69 @@ import DisplayCore
     }
     func deleteOutputPreset(_ id:UUID) { outputPresets.removeAll { $0.id==id };persistOutputPresets() }
     private func persistOutputPresets() { if let data=try? JSONEncoder().encode(outputPresets) { UserDefaults.standard.set(data,forKey:"output.presets") } }
-    func onlyBuiltIn() async {
-        guard displays.contains(where: { $0.builtIn && !$0.isDisconnected }) else { banner="内置屏未在输出，请先打开内置屏";return }
-        let external=displays.filter { !$0.builtIn && !$0.isDisconnected }
-        guard !external.isEmpty else { banner="当前已仅使用内置屏";return }
-        await applyOutputPreset(OutputPreset(name:"仅用内置屏",targets:external.map { OutputTarget(uuid:$0.key.uuid,location:$0.key.location) },recovery:outputRecovery))
+    func onlyBuiltIn(sleep:Bool=false) async {
+        guard !scanning,!connectionBusy,!hostSwitchBusy,!connectionRecoveryFailed else {
+            banner=connectionRecoveryFailed ? "请先恢复显示布局" : "显示器操作进行中，请稍后重试";return
+        }
+        guard let panel=displays.first(where:{ $0.builtIn && !$0.isDisconnected }) else {
+            banner="内置屏未在输出，请先打开内置屏";return
+        }
+        let external=displays.filter { !$0.builtIn && !$0.isDisconnected }.map(\.key)
+        let plan=InternalOnlyPlan(external:external,live:liveKeys)
+        let recovery:OutputRecoveryMode=sleep ? .manual : outputRecovery
+        if !plan.targets.isEmpty {
+            guard await runOutputPreset(OutputPreset(name:"仅用内置屏",targets:plan.targets,recovery:recovery)) else { return }
+        } else if sleep && connectionPreview {
+            keepDisconnected()
+            guard !connectionPreview,!connectionBusy else { return }
+        }
+        hostSwitchBusy=true;defer { hostSwitchBusy=false }
+        // Screen changes clear overlays and cancel queued brightness writes.
+        if !plan.targets.isEmpty { try? await Task.sleep(nanoseconds:500_000_000) }
+        for _ in 0..<150 where scanning { try? await Task.sleep(nanoseconds:100_000_000) }
+        guard !scanning,!connectionBusy,!connectionRecoveryFailed,
+              let current=displays.first(where:{ $0.key==panel.key && $0.builtIn && !$0.isDisconnected }),
+              CGDisplayIsActive(current.id) != 0,
+              external.filter({ !plan.overlays.contains($0) }).allSatisfy({ CGDisplayIsActive($0.id)==0 }) else {
+            banner="屏幕布局未稳定或外屏仍在输出，请重新检测";return
+        }
+        restore(current)
+        var covered=0
+        for d in displays where !d.builtIn && !d.isDisconnected && plan.overlays.contains(d.key) {
+            if !d.shade.blackedOut { blackout(d) }
+            if recovery == .manual { keepBlackout(d) }
+            covered+=1
+        }
+        let detail=covered>0 ? " · 其中 \(covered) 块仅软件黑屏" : ""
+        banner=(external.isEmpty ? "当前已仅使用内置屏" : "已处理 \(external.count) 块外屏")+detail
+        guard sleep else { return }
+        if current.hardwareAvailable && ControlPolicy.canWrite(current.key,among:liveKeys) {
+            selectMode(.hardware,for:current)
+            setBrightness(InternalOnlyPlan.sleepPercent,for:current)
+            await brightnessTasks[current.id]?.value
+            guard current.error==nil,abs(current.brightness-InternalOnlyPlan.sleepPercent)<1,
+                  abs((current.hardwarePercent ?? 100)-InternalOnlyPlan.sleepPercent)<1 else {
+                banner="内置屏亮度未确认，请检查亮度设置";return
+            }
+            banner="睡眠模式 · 内置屏亮度约 6%"+detail
+        } else {
+            selectMode(.software,for:current)
+            setBrightness(InternalOnlyPlan.sleepPercent,for:current)
+            banner="睡眠模式 · 内置屏仅软件调暗"+detail
+        }
     }
     func applyOutputPreset(_ preset:OutputPreset) async {
-        guard !scanning,!connectionBusy,!hostSwitchBusy,!connectionRecoveryFailed else { banner="显示器操作进行中，请稍后执行预设";return }
+        _=await runOutputPreset(preset)
+    }
+    private func runOutputPreset(_ preset:OutputPreset) async -> Bool {
+        guard !scanning,!connectionBusy,!hostSwitchBusy,!connectionRecoveryFailed else { banner="显示器操作进行中，请稍后执行预设";return false }
         do {
             // Already-stopped members need no write, but still validate their saved identity.
             for target in preset.targets {
                 guard displays.filter({ $0.key.uuid==target.uuid && $0.key.location==target.location }).count==1 else { throw BridgeFailure("预设中的屏幕缺失或接口改变，请重新选择") }
             }
             let remaining=preset.targets.filter { !connectionUUIDs.contains($0.uuid) }
-            guard !remaining.isEmpty else { banner="预设中的屏幕已经停止输出";return }
+            guard !remaining.isEmpty else { banner="预设中的屏幕已经停止输出";return false }
             let keys=try OutputPreset(name:preset.name,targets:remaining,recovery:preset.recovery).resolve(among:liveKeys)
             hostSwitchBusy=true;defer { hostSwitchBusy=false }
             var done=0
@@ -370,7 +422,8 @@ import DisplayCore
             }
             try connection.setRecovery(preset.recovery);connectionPreview=preset.recovery.automaticallyRestores
             banner="预设「\(preset.name)」已执行 · \(done) 块屏幕停止输出"+(connectionPreview ? " · 15 秒后恢复" : " · 手动恢复")
-        } catch { banner="预设未全部完成："+error.localizedDescription }
+            return true
+        } catch { banner="预设未全部完成："+error.localizedDescription;return false }
     }
     func keepDisconnected() {
         do { try connection.keepOff(); connectionPreview=false; banner="已保持关闭 · 可逐屏恢复或恢复全部" }
@@ -440,6 +493,9 @@ import DisplayCore
         guard !display.isDisconnected,!connectionBusy,!scanning,!hostSwitchBusy else { return }
         hostSwitchBusy=true; defer { hostSwitchBusy=false }
         if mode == .disconnect {
+            guard !connectionRecoveryFailed,supportsDisconnect(display),liveKeys.count>1 else {
+                display.error="无法安全断开此屏幕，请检查布局或选择保持连接";return
+            }
             do { try await connection.prepare() }
             catch { display.error=error.localizedDescription; return }
         }
@@ -450,7 +506,13 @@ import DisplayCore
         if mode == .disconnect {
             // Allow the display-change notification to finish before taking it offline.
             for _ in 0..<40 where scanning { try? await Task.sleep(nanoseconds:100_000_000) }
-            await disconnect(display,fromHost:true)
+            if let target=displays.first(where:{ $0.key==display.key }) {
+                await disconnect(target,fromHost:true)
+            }
+            if !connectionUUIDs.contains(display.key.uuid) {
+                banner="已发送切源命令，但未能停止 Mac 输出"
+                if connectionUUIDs.isEmpty { connection.requestRestore(); monitorConnection() }
+            }
         }
     }
     func waitForStableLayout(_ display:DisplayModel,operation:String) async throws {

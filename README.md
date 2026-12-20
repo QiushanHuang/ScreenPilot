@@ -98,9 +98,9 @@ Connect **Mac to HDMI 1 and Windows to HDMI 2**. Keep the video cables connected
 4. Register your shared monitor using [hardware setup](docs/hardware-setup.md), then rebuild the Mac app with that configuration. This enables the shared-host buttons and USB host switching for your monitor. The download starts with an empty mapping; brightness, blackout and output controls are available separately.
 5. With pairing and the mapping ready, select the actual shared USB interfaces on **both** hosts, then enable arrival automation. Confirm that the selected interfaces disappear/reappear when operating your USB switch.
 
-Current USB automation uses the **paired LAN connection**. It does not switch on unplug or initial startup, uses about one second of settling and a five-second cooldown, and keeps the Mac layout during automatic switching. A wireless receiver staying connected may not produce an arrival when its keyboard wakes. Only connection metadata is inspected, not keystrokes or mouse movement.
+Current USB automation uses the **paired LAN connection**. It does not switch on unplug or initial startup, uses about one second of settling and a five-second cooldown, and follows the selected Mac output setting. A wireless receiver staying connected may not produce an arrival when its keyboard wakes. Only connection metadata is inspected, not keystrokes or mouse movement.
 
-Manual switching offers **保持 Mac 布局** or **移出 Mac 桌面**. The latter requires reconnection before switching back and may behave differently across monitors. Use the Windows local buttons for manual switching without pairing. USB automation needs the paired LAN connection.
+Manual and USB switching offer **保持连接** or **断开 Mac 输出**. The latter requires reconnection before switching back and may behave differently across monitors. Use the Windows local buttons for manual switching without pairing. USB automation needs the paired LAN connection.
 
 ## Compatibility and troubleshooting
 
@@ -248,9 +248,11 @@ Mac 版本为 **ad-hoc 签名，未使用 Developer ID 签名、未经过 Apple 
 4. 按[硬件配置说明](docs/hardware-setup.md)登记已测试的共享显示器，并重新构建 Mac 应用，即可为该屏幕启用主机切换按钮和 USB 联动。下载包的初始映射为空；亮度、黑屏和输出控制可单独使用。
 5. 配对和映射完成后，在**两端分别**选择真实共享 USB 接口，再开启接入自动切换。先操作 USB 切换器，确认所选接口确实消失/出现。
 
-当前 USB 自动切换使用**已配对局域网**，不会在拔出或初次启动时切屏，约 1 秒防抖、5 秒冷却；自动切换保持 Mac 布局。无线接收器一直连接时，键盘唤醒不一定产生接入事件。程序只检查连接元数据，不读取按键或鼠标移动。
+“仅用内置屏”会停止可识别外屏的输出，无法匹配硬件接口的屏幕使用软件黑屏。“睡眠模式”保持外屏关闭并将内置屏调至约 6%，Mac 继续运行。恢复全部后可用亮度键调亮内置屏。
 
-手动切换可选择**保持 Mac 布局**或**移出 Mac 桌面**，后者切回时需要重连，兼容性取决于设备。未配对时可使用 Windows 本地按钮手动切源；USB 自动切换需要已配对的局域网连接。
+当前 USB 自动切换使用**已配对局域网**，不会在拔出或初次启动时切屏，约 1 秒防抖、5 秒冷却；自动切换遵循「主机切换与布局」设置。无线接收器一直连接时，键盘唤醒不一定产生接入事件。程序只检查连接元数据，不读取按键或鼠标移动。
+
+手动与 USB 自动切换均可选择**保持连接**或**断开 Mac 输出**，后者切回时需要重连，兼容性取决于设备。未配对时可使用 Windows 本地按钮手动切源；USB 自动切换需要已配对的局域网连接。
 
 ### 兼容性与排查
 

@@ -69,6 +69,7 @@ import DisplayCore
         NSApp.activate(ignoringOtherApps:true)
     }
     @objc func restoreAll() { store.restoreAll() }
+    @objc func sleepMenu() { Task { await store.onlyBuiltIn(sleep:true) } }
     @objc func internalOnlyMenu() { Task { await store.onlyBuiltIn() } }
     @objc func outputPresetMenu(_ item:NSMenuItem) {
         guard let raw=item.representedObject as? String,let id=UUID(uuidString:raw),let preset=store.outputPresets.first(where: { $0.id==id }) else { return }
@@ -123,6 +124,8 @@ import DisplayCore
         menu.addItem(withTitle:"识别屏幕",action:#selector(identify),keyEquivalent:"").target=self
         let internalOnly=menu.addItem(withTitle:"仅用内置屏 · 停止外屏输出",action:#selector(internalOnlyMenu),keyEquivalent:"")
         internalOnly.target=self;internalOnly.isEnabled = !store.scanning && !store.connectionBusy && !store.hostSwitchBusy && store.displays.contains { $0.builtIn && !$0.isDisconnected }
+        let sleepItem=menu.addItem(withTitle:"睡眠模式 · 内置屏约 6%",action:#selector(sleepMenu),keyEquivalent:"")
+        sleepItem.target=self;sleepItem.isEnabled=internalOnly.isEnabled && !store.connectionRecoveryFailed
         if !store.outputPresets.isEmpty {
             let item=NSMenuItem(title:"关屏预设",action:nil,keyEquivalent:"");let submenu=NSMenu();submenu.autoenablesItems=false
             for preset in store.outputPresets {

@@ -7,7 +7,7 @@ struct USBSettingsPanel:View {
         VStack(alignment:.leading,spacing:14) {
             HStack {
                 Label("USB 自动切换",systemImage:"keyboard").font(.headline)
-                InfoTip(title:"USB 自动切换",message:"两端需完成局域网配对并启用自动切换。接入 Mac 切到 HDMI 1；接入 Windows 切到 HDMI 2。拔出和启动不切屏，自动切换保持 Mac 布局。")
+                InfoTip(title:"USB 自动切换",message:"两端需完成局域网配对并启用自动切换。接入 Mac 切到 HDMI 1；接入 Windows 切到 HDMI 2。拔出和启动不切屏，自动切换遵循「主机切换与布局」设置。")
             }
             picker("共享键盘接口",keyboard:true,selection:$automation.keyboardID)
             picker("共享鼠标接口",keyboard:false,selection:$automation.mouseID)
