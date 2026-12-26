@@ -9,7 +9,8 @@ import DisplayCore
     @Published var keyboardID: String
     @Published var mouseID: String
     @Published var modeRaw: String
-    @Published var status = "只检测设备接入，不读取按键或鼠标内容"
+    var status: String { statusText.text }
+    @Published var statusText = InterfaceMessage("Only device connections are monitored. Keystrokes and pointer movement stay private.", "只检测设备接入，不读取按键或鼠标内容")
     @Published private(set) var session = UUID()
     var onMac: ((String) -> Void)?
     private let defaults: UserDefaults?
@@ -36,7 +37,7 @@ import DisplayCore
         modeRaw = defaults?.string(forKey: "usb.mode") ?? "either"
         if enabled && !canEnable {
             enabled = false
-            status = "请先选择共享键盘或鼠标接口"
+            statusText = InterfaceMessage("Select your shared keyboard or mouse first.", "请先选择共享键盘或鼠标接口")
         }
         inventoryObserver = inventory.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
         inventory.changed = { [weak self] time in self?.devicesChanged(at: time) }
@@ -73,9 +74,9 @@ import DisplayCore
         session = UUID()
         if enabled && !canEnable {
             enabled = false
-            status = "请先选择共享键盘或鼠标接口"
+            statusText = InterfaceMessage("Select your shared keyboard or mouse first.", "请先选择共享键盘或鼠标接口")
         } else {
-            status = enabled ? "已启用，等待下一次接入，拔出不会切换" : "自动切换关闭，可观察设备列表变化"
+            statusText = enabled ? InterfaceMessage("On. Waiting for the next connection. Unplugging won’t switch inputs.", "已启用，等待下一次接入，拔出不会切换") : InterfaceMessage("Automatic switching is off. Connect a device to see it in the list.", "自动切换关闭，可观察设备列表变化")
         }
         defaults?.set(anyPort, forKey: "usb.anyPort")
         defaults?.set(enabled, forKey: "usb.auto.enabled")
@@ -131,11 +132,11 @@ import DisplayCore
             // deliver several old samples together, so also space actual requests.
             let now = ProcessInfo.processInfo.systemUptime
             guard now - lastDispatch >= InputArrivalGate.cooldown else {
-                status = "自动切换冷却中，已忽略重复接入"
+                statusText = InterfaceMessage("Ignored a repeated connection during the cooldown.", "自动切换冷却中，已忽略重复接入")
                 return
             }
             lastDispatch = now
-            status = "Mac 检测到键鼠接入，正在请求切回 HDMI 1"
+            statusText = InterfaceMessage("Device connected to Mac. Requesting HDMI 1…", "Mac 检测到键鼠接入，正在请求切回 HDMI 1")
             if defaults != nil {
                 ControlTrace.log("usb_local_request", operation: "usb", fields: ["target": "hdmi1", "network": true])
             }

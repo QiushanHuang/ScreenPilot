@@ -34,7 +34,11 @@ public struct BridgePairing {
         let parts=code.trimmingCharacters(in:.whitespacesAndNewlines).components(separatedBy:"|")
         guard parts.count==4,parts[0]=="SP1",BridgeProtocol.isPrivateIPv4(parts[1]),
               let port=Int(parts[2]),(1024...65535).contains(port),String(port)==parts[2],
-              let key=BridgeProtocol.token(parts[3]) else { throw BridgeFailure("配对码无效，请复制 Windows 程序显示的完整 SP1 配对码") }
+              let key=BridgeProtocol.token(parts[3]) else {
+            throw BridgeFailure(
+                "Invalid pairing code. Copy the entire SP1 code from the Windows app.",
+                "配对码无效，请复制 Windows 程序显示的完整 SP1 配对码")
+        }
         self.host=parts[1]; self.port=port; self.key=key
     }
 }

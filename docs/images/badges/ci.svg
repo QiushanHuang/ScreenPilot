@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="140" height="32" viewBox="0 0 140 32" role="img" aria-label="Build history">
+  <title>Build history</title>
+  <rect x=".5" y=".5" width="139" height="31" rx="8" fill="#eef6f4" stroke="#c5dbd5"/>
+  <g transform="translate(10,7) scale(.9)" fill="none" stroke="#08725e" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="8"/><path d="m6 10 3 3 5-6"/></g>
+  <text x="81.5" y="21" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Arial,PingFang SC,Microsoft YaHei,sans-serif" font-weight="600" font-size="13" text-anchor="middle" fill="#143e39">Build history</text>
+</svg>

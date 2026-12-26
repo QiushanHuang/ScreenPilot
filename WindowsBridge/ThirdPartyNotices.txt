@@ -4,6 +4,12 @@ Windows 版使用 Windows 原生显示器控制接口，不包含 m1ddc 代码�
 配套 Mac 版的设备发现使用 m1ddc，以下保留其原作者署名与完整 MIT 许可。
 该第三方许可仅对应 m1ddc，不代表整个 ScreenPilot 的授权方式。
 
+ScreenPilot third-party notices and licenses
+
+The Windows companion uses native Windows display APIs and does not include m1ddc code.
+The Mac app uses m1ddc to discover displays. The original copyright notice and MIT license follow.
+This license applies to m1ddc only. It does not cover ScreenPilot as a whole.
+
 MIT License
 
 Copyright (c) 2021 waydabber

@@ -43,19 +43,22 @@ import Foundation
                 FileManager.default.fileExists(atPath: dir.appendingPathComponent($0).path)
             })
         else {
-            throw HardwareFailure(message: "恢复程序未就绪或已开始恢复，未继续停止输出")
+            throw HardwareFailure(
+                "The recovery helper is unavailable or already restoring displays. No further outputs were stopped.",
+                "恢复程序未就绪或已开始恢复，未继续停止输出")
         }
     }
 
     private func call(_ args: [String]) async throws -> TopologyReply {
-        guard let exe = tools?.helper else { throw HardwareFailure(message: "未加载显示控制组件") }
+        guard let exe = tools?.helper else { throw HardwareFailure("The display helper is unavailable.", "未加载显示控制组件") }
         return try await withCheckedThrowingContinuation { c in
             queue.async {
                 do {
                     let r = try ProcessRunner.run(executable: exe, arguments: args, timeout: 6)
                     let reply = try JSONDecoder().decode(TopologyReply.self, from: r.output)
                     guard !r.timedOut, r.code == 0, reply.ok else {
-                        throw HardwareFailure(message: reply.error ?? "显示器连接操作超时")
+                        throw reply.error.map(NativeDiagnostics.failure)
+                            ?? HardwareFailure("The display connection timed out.", "显示器连接操作超时")
                     }
                     c.resume(returning: reply)
                 } catch { c.resume(throwing: error) }
@@ -63,12 +66,12 @@ import Foundation
         }
     }
     func prepare() async throws {
-        guard let tools else { throw HardwareFailure(message: "未加载显示控制组件") }
+        guard let tools else { throw HardwareFailure("The display helper is unavailable.", "未加载显示控制组件") }
         if directory != nil {
             try checkGuard()
             return
         }
-        guard !preparing else { throw HardwareFailure(message: "正在准备恢复程序") }
+        guard !preparing else { throw HardwareFailure("The recovery helper is starting.", "正在准备恢复程序") }
         preparing = true
         defer { preparing = false }
         let dir = tools.root.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -92,10 +95,12 @@ import Foundation
             try await Task.sleep(nanoseconds: 50_000_000)
         }
         try requestRestore()
-        throw HardwareFailure(message: "独立恢复程序未就绪，未关闭屏幕")
+        throw HardwareFailure("The recovery helper did not start. The display remains active.", "独立恢复程序未就绪，未关闭屏幕")
     }
     private func launchGuard() throws {
-        guard let dir = directory, let lease, let tools else { throw HardwareFailure(message: "缺少恢复组件或记录") }
+        guard let dir = directory, let lease, let tools else {
+            throw HardwareFailure("The recovery helper or recovery record is missing.", "缺少恢复组件或记录")
+        }
         let p = Process()
         p.executableURL = tools.guardExecutable
         p.arguments = [tools.helper.path, lease.path, dir.path, String(ProcessInfo.processInfo.processIdentifier)]
@@ -114,7 +119,7 @@ import Foundation
         guardProcess = p
     }
     func disable(_ uuid: String) async throws {
-        guard let lease else { throw HardwareFailure(message: "没有恢复记录") }
+        guard let lease else { throw HardwareFailure("No recovery record is available.", "没有恢复记录") }
         try refreshLease()
         try armPreview()
         try checkGuard()
@@ -123,7 +128,7 @@ import Foundation
     private func refreshLease() throws {
         guard let lease else { return }
         guard var object = try JSONSerialization.jsonObject(with: Data(contentsOf: lease)) as? [String: Any] else {
-            throw HardwareFailure(message: "恢复记录无效")
+            throw HardwareFailure("Invalid recovery record.", "恢复记录无效")
         }
         if object["originalCreated"] == nil { object["originalCreated"] = object["created"] }
         object["created"] = Date().timeIntervalSince1970
@@ -131,7 +136,7 @@ import Foundation
     }
     private func armPreview() throws {
         try checkGuard()
-        guard let directory else { throw HardwareFailure(message: "缺少恢复记录") }
+        guard let directory else { throw HardwareFailure("The recovery record is missing.", "缺少恢复记录") }
         let target = Date().addingTimeInterval(15)
         try Data(String(target.timeIntervalSince1970).utf8).write(
             to: directory.appendingPathComponent("deadline"), options: .atomic)
@@ -140,16 +145,18 @@ import Foundation
         deadline = target
     }
     func enable(_ uuid: String) async throws {
-        guard let lease else { throw HardwareFailure(message: "没有恢复记录") }
+        guard let lease else { throw HardwareFailure("No recovery record is available.", "没有恢复记录") }
         try refreshLease()
         _ = try await call(["enable", lease.path, uuid])
         let result = try await call(["snapshot"])
         guard result.displays?.contains(where: { $0.uuid == uuid && $0.active != 0 }) == true else {
-            throw HardwareFailure(message: "重新连接后尚未检测到此屏幕")
+            throw HardwareFailure("The reconnected display has not been detected yet.", "重新连接后尚未检测到此屏幕")
         }
     }
     func snapshot() async throws -> [TopologyEntry] {
-        guard let displays = try await call(["snapshot"]).displays else { throw HardwareFailure(message: "没有显示布局回读") }
+        guard let displays = try await call(["snapshot"]).displays else {
+            throw HardwareFailure("Could not read the display layout.", "没有显示布局回读")
+        }
         return displays
     }
     func setRecovery(_ mode: OutputRecoveryMode) throws {
@@ -157,7 +164,7 @@ import Foundation
     }
     func keepOff() throws {
         try checkGuard()
-        guard let directory else { throw HardwareFailure(message: "缺少恢复记录") }
+        guard let directory else { throw HardwareFailure("The recovery record is missing.", "缺少恢复记录") }
         try Data("keep".utf8).write(to: directory.appendingPathComponent("keep"), options: .atomic)
         deadline = nil
     }
@@ -177,11 +184,11 @@ import Foundation
         }
         try requestRestore()
     }
-    func result() -> (ok: Bool, error: String?)? {
+    func result() -> (ok: Bool, error: HardwareFailure?)? {
         guard let directory, let data = try? Data(contentsOf: directory.appendingPathComponent("result.json")),
             let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
         else { return nil }
-        return (object["ok"] as? Bool == true, object["error"] as? String)
+        return (object["ok"] as? Bool == true, (object["error"] as? String).map(NativeDiagnostics.failure))
     }
     func finish() {
         directory = nil

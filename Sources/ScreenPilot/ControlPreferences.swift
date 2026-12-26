@@ -87,13 +87,13 @@ extension MediaKey {
     var increases: Bool { self == .brightnessUp || self == .volumeUp || self == .contrastUp }
     var displayName: String {
         switch self {
-        case .brightnessUp: "调高亮度"
-        case .brightnessDown: "调低亮度"
-        case .contrastUp: "提高对比度"
-        case .contrastDown: "降低对比度"
-        case .volumeUp: "增大音量"
-        case .volumeDown: "减小音量"
-        case .mute: "切换静音"
+        case .brightnessUp: L("Brightness Up", "调高亮度")
+        case .brightnessDown: L("Brightness Down", "调低亮度")
+        case .contrastUp: L("Contrast Up", "提高对比度")
+        case .contrastDown: L("Contrast Down", "降低对比度")
+        case .volumeUp: L("Volume Up", "增大音量")
+        case .volumeDown: L("Volume Down", "减小音量")
+        case .mute: L("Mute or Unmute", "切换静音")
         }
     }
 }
@@ -101,9 +101,9 @@ extension MediaKey {
 extension ControlChannel {
     var label: String {
         switch self {
-        case .brightness: "亮度"
-        case .volume: "音量"
-        case .contrast: "对比度"
+        case .brightness: L("Brightness", "亮度")
+        case .volume: L("Volume", "音量")
+        case .contrast: L("Contrast", "对比度")
         }
     }
     var symbol: String {
@@ -142,15 +142,17 @@ struct MonitorReading: Equatable {
 
 extension DisplayModel {
     var appleControl: Bool { builtIn || nativeBrightness }
+    var defaultName: String { builtIn ? L("Built-in Display", "内置显示屏") : systemName }
     var controlName: String {
         if !alias.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return alias }
-        return duplicateIndex.map { systemName + " (\($0))" } ?? systemName
+        return duplicateIndex.map { defaultName + " (\($0))" } ?? defaultName
     }
     var usesHybrid: Bool { mode == .hardware && !appleControl && tuning.crossover > 0 }
     var isMuted: Bool { hardwareMute == true || mutedLevel != nil }
     var volumeLabel: String {
-        if !tuning.allowMute { return "音量降至零" }
-        return hardwareMute == nil ? "未读到静音指令，使用音量归零" : "硬件静音"
+        if !tuning.allowMute { return L("Set volume to zero", "音量降至零") }
+        return hardwareMute == nil
+            ? L("Mute unavailable. Set volume to zero.", "未读到静音指令，使用音量归零") : L("Mute on display", "硬件静音")
     }
     func percentage(_ channel: ControlChannel) -> Double {
         if channel == .brightness { return brightness }

@@ -12,13 +12,26 @@ import XCTest
         guard let folder = ProcessInfo.processInfo.environment["SCREENPILOT_SNAPSHOT_DIR"] else {
             throw XCTSkip("Set SCREENPILOT_SNAPSHOT_DIR to render the local fixture")
         }
-        let root = URL(fileURLWithPath: folder, isDirectory: true)
+        let preference = L10n.preference
+        defer { L10n.use(preference) }
+        for language in [InterfaceLanguage.simplifiedChinese, .english] {
+            L10n.use(language)
+            let root = URL(fileURLWithPath: folder, isDirectory: true).appendingPathComponent(language.rawValue)
+            try await renderWorkspace(at: root)
+        }
+    }
+
+    private func renderWorkspace(at root: URL) async throws {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         _ = NSApplication.shared
         let size = CGSize(width: 1180, height: 820)
         let small = CGSize(width: 760, height: 540)
         let nav = AppNavigation()
         let store = WorkspaceFixture.make()
+        if L10n.isEnglish {
+            store.displays[1].alias = "Studio · Work"
+            store.displays[2].alias = "Reading"
+        }
         let prefs = UserDefaults(suiteName: "test.screenpilot." + UUID().uuidString)!
         prefs.register(defaults: ["appearance.mode": "system"])
         let view = Dashboard(store: store, navigation: nav).defaultAppStorage(prefs)
@@ -36,9 +49,10 @@ import XCTest
         try await render(view, size, "presets-empty", root)
         XCTAssertTrue(
             store.saveOutputPreset(
-                name: "只保留内置屏", targets: Set(store.displays.dropFirst().map { OutputTarget($0.key) }),
+                name: L("Laptop workspace", "只保留内置屏"),
+                targets: Set(store.displays.dropFirst().map { OutputTarget($0.key) }),
                 recovery: .preview))
-        XCTAssertTrue(store.saveScene(name: "夜间阅读"))
+        XCTAssertTrue(store.saveScene(name: L("Evening reading", "夜间阅读")))
         try await render(view, size, "presets", root)
         try await render(
             PresetEditor(store: store, preset: store.outputPresets[0]), CGSize(width: 510, height: 420), "editor", root)
@@ -50,8 +64,11 @@ import XCTest
             Dashboard(store: WorkspaceFixture.make(mapped: false), navigation: nav), size, "hosts-empty", root)
         nav.settings(.general)
         try await render(view, size, "settings", root)
+        try await render(view, small, "general-small", root)
         nav.settings(.pairing)
-        store.inputAutomation.inventory.devices = [USBInputDevice(id: "1234", label: "有线键盘 · 测试设备", keyboard: true)]
+        store.inputAutomation.inventory.devices = [
+            USBInputDevice(id: "1234", label: L("Keyboard · Test device", "有线键盘 · 测试设备"), keyboard: true)
+        ]
         try await render(view, size, "pairing", root)
         try await render(view, small, "pairing-narrow", root)
         nav.settings(.diagnostics)
@@ -80,6 +97,7 @@ import XCTest
         let content = Dashboard(store: store, navigation: nav).defaultAppStorage(prefs)
         let size = CGSize(width: 1140, height: 800)
         try await render(content, size, "four-screens", root, titled: true)
+        try await render(content, CGSize(width: 760, height: 540), "four-small", root, titled: true)
         try await render(content, size, "four-dark", root, dark: true, titled: true)
         try await render(content, CGSize(width: 872, height: 645), "four-breakpoint", root, titled: true)
         try await render(content, CGSize(width: 920, height: 680), "four-laptop", root, titled: true)
@@ -102,13 +120,25 @@ import XCTest
             CGSize(width: 312, height: MenuSliders.height(3)), "merged", root)
         store.controls.menuLayout = .individual
         for (category, name) in [
-            (SettingsCategory.menu, "preferences"), (.keyboard, "keyboard"), (.displays, "tuning"),
+            (SettingsCategory.menu, "preferences"), (.keyboard, "keyboard"), (.displays, "tuning"), (.sleep, "sleep"),
         ] {
             nav.settings(category)
             try await render(content, size, name, root)
             try await render(content, CGSize(width: 1060, height: 640), "\(name)-breakpoint", root, dark: true)
             try await render(content, CGSize(width: 760, height: 540), "\(name)-small-window", root)
         }
+        var options = SleepSettings()
+        options.panel = .software
+        options.level = 18
+        options.external = .blackout
+        options.recovery = .fixed
+        options.restoredLevel = 72
+        store.setSleepSettings(options)
+        try await render(content, size, "sleep-custom", root)
+        nav.page = .displays
+        await store.onlyBuiltIn(sleep: true)
+        try await render(content, size, "sleep-active", root, dark: true)
+        store.restoreAll(resumeSleep: false)
         try await render(
             TuningEditor(store: store, display: store.displays[1], audio: store.audio, expanded: true),
             CGSize(width: 610, height: 704), "advanced", root)

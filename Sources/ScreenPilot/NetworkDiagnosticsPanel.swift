@@ -7,23 +7,40 @@ struct NetworkDiagnosticsPanel: View {
     @State private var running = false
     @State private var result = ""
     @State private var reportReady = false
+    @State private var exportIssue: String?
     @State private var check: Task<Void, Never>?
     var body: some View {
-        PanelSection("局域网与网络诊断", icon: "network") {
-            PreferenceToggle("暂停局域网联动", isOn: $bridge.paused)
-            Text(bridge.paused ? "暂停后仍可调节亮度、黑屏和停止输出。" : bridge.summary).font(.callout).foregroundStyle(
+        PanelSection(L("Network Diagnostics", "局域网与网络诊断"), icon: "network") {
+            PreferenceToggle(L("Pause LAN Link", "暂停局域网联动"), isOn: $bridge.paused)
+            Text(
+                bridge.paused
+                    ? L("Brightness, Blackout and Stop Output remain available while paused.", "暂停后仍可调节亮度、黑屏和停止输出。")
+                    : bridge.summary
+            ).font(.callout).foregroundStyle(
                 .secondary)
             HStack {
-                Button(running ? "检查中…" : "检查网络（含 Apple 连接）") { run() }.disabled(running)
-                    .help("检查本机网络状态和到 apple.com 的 HTTPS 连接，不切换显示器")
+                Button(running ? L("Checking…", "检查中…") : L("Check Network & Apple Connection", "检查网络（含 Apple 连接）")) {
+                    run()
+                }.disabled(running)
+                    .help(
+                        L(
+                            "Check local networking and the HTTPS connection to apple.com without switching displays",
+                            "检查本机网络状态和到 apple.com 的 HTTPS 连接，不切换显示器"))
                 if running { ProgressView().controlSize(.small) }
-                if reportReady { Button("导出结果…") { export() } }
+                if reportReady { Button(L("Export Results…", "导出结果…")) { export() } }
                 Spacer()
             }
             if reportReady {
-                Text("报告可能含本机地址和网络接口。分享前请检查内容。")
-                    .font(.callout).foregroundStyle(AppPalette.secondary)
-                DisclosureGroup("查看诊断结果") {
+                if let exportIssue {
+                    ActionMessage(text: L("Export failed. \(exportIssue)", "导出失败，\(exportIssue)"), warning: true)
+                }
+                Text(
+                    L(
+                        "The report may include local addresses and network interfaces. Review it before sharing.",
+                        "报告可能含本机地址和网络接口。分享前请检查内容。")
+                )
+                .font(.callout).foregroundStyle(AppPalette.secondary)
+                DisclosureGroup(L("View Results", "查看诊断结果")) {
                     Text(result).font(.system(size: 11, design: .monospaced)).textSelection(.enabled).frame(
                         maxWidth: .infinity, alignment: .leading)
                 }
@@ -40,6 +57,7 @@ struct NetworkDiagnosticsPanel: View {
         guard !running else { return }
         running = true
         reportReady = false
+        exportIssue = nil
         check = Task {
             var sections = ["ScreenPilot network diagnostics \(Date())"]
             let commands: [(String, String, [String])] = [
@@ -78,9 +96,10 @@ struct NetworkDiagnosticsPanel: View {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = "ScreenPilot-Mac-network.txt"
         if panel.runModal() == .OK, let url = panel.url {
-            do { try result.write(to: url, atomically: true, encoding: .utf8) } catch {
-                result += "\n导出失败：" + error.localizedDescription
-            }
+            do {
+                try result.write(to: url, atomically: true, encoding: .utf8)
+                exportIssue = nil
+            } catch { exportIssue = error.localizedDescription }
         }
     }
 }

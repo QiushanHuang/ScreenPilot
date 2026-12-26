@@ -98,8 +98,8 @@ extension AppDelegate {
     }
 
     private func routeMenu(_ devices: [DisplayModel]) -> NSMenuItem {
-        let root = NSMenuItem(title: "亮度方式", action: nil, keyEquivalent: "")
-        root.image = NSImage(systemSymbolName: "sun.max", accessibilityDescription: nil)
+        let root = NSMenuItem(title: L("Brightness Method", "亮度方式"), action: nil, keyEquivalent: "")
+        root.image = menuCards.symbol("sun.max")
         let submenu = NSMenu()
         submenu.autoenablesItems = false
         for d in devices {
@@ -107,7 +107,11 @@ extension AppDelegate {
                 hasHardware: d.hardwareAvailable, appleControl: d.appleControl, hdrEnabled: d.hdrEnabled)
             submenu.addItem(.sectionHeader(title: "\(d.title) · \(d.menuMethod)"))
             for option in BrightnessPreference.allCases {
-                let title = option == .automatic ? "自动（\(automatic == .hardware ? "硬件背光" : "软件调暗")）" : option.title
+                let title =
+                    option == .automatic
+                    ? L(
+                        "Automatic (\(automatic == .hardware ? "Backlight" : "Software"))",
+                        "自动（\(automatic == .hardware ? "硬件背光" : "软件调暗")）") : option.title
                 let action = submenu.addItem(
                     withTitle: title, action: #selector(changeBrightnessRoute(_:)), keyEquivalent: "")
                 action.representedObject = MenuTarget(
@@ -150,13 +154,13 @@ extension AppDelegate {
                     display: display, generation: store.generation,
                     disconnected: display.isDisconnected)
             }
-            if let image { item.image = NSImage(systemSymbolName: image, accessibilityDescription: nil) }
+            if let image { item.image = menuCards.symbol(image) }
             return item
         }
 
         func section(_ title: String, _ image: String) -> NSMenu {
             let root = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-            root.image = NSImage(systemSymbolName: image, accessibilityDescription: nil)
+            root.image = menuCards.symbol(image)
             let submenu = NSMenu()
             submenu.autoenablesItems = false
             root.submenu = submenu
@@ -165,7 +169,7 @@ extension AppDelegate {
         }
 
         func recovery() {
-            let restore = command("恢复所有屏幕", #selector(restoreAll), image: "arrow.counterclockwise")
+            let restore = command(L("Restore All", "恢复所有屏幕"), #selector(restoreAll), image: "arrow.counterclockwise")
             if store.recoveryShortcutAvailable {
                 restore.keyEquivalent = "r"
                 restore.keyEquivalentModifierMask = [.control, .command, .option]
@@ -173,19 +177,24 @@ extension AppDelegate {
         }
 
         let paused = store.displays.filter { $0.isDisconnected || $0.shade.blackedOut }
-        let needsRecovery = !paused.isEmpty || store.connectionRecoveryFailed || !store.connectionUUIDs.isEmpty
+        let needsRecovery =
+            store.sleepActive || !paused.isEmpty || store.connectionRecoveryFailed || !store.connectionUUIDs.isEmpty
         if needsRecovery {
             recovery()
+            if store.sleepActive {
+                menu.addItem(.sectionHeader(title: L("Sleep Mode · ", "睡眠模式 · ") + store.sleepSettings.recovery.title))
+            }
             if store.connectionPreview, let lease = store.connection.lease, let deadline = store.connection.deadline {
                 let keep = command(
-                    "保持停止输出", #selector(keepOutputMenu(_:)), image: "pause.circle",
+                    L("Keep Output Off", "保持停止输出"), #selector(keepOutputMenu(_:)), image: "pause.circle",
                     enabled: !store.connectionBusy && !store.hostSwitchBusy && deadline > Date())
                 keep.representedObject = OutputPreview(lease: lease, deadline: deadline, stopped: store.connectionUUIDs)
-                keep.toolTip = "取消这次停止输出的倒计时，之后手动恢复"
+                keep.toolTip = L("Cancel this countdown and reconnect manually later.", "取消这次停止输出的倒计时，之后手动恢复")
             }
             for d in paused {
                 command(
-                    (d.isDisconnected ? "恢复输出" : "恢复画面") + " · \(d.number) · \(d.title.prefix(30))",
+                    (d.isDisconnected ? L("Reconnect", "恢复输出") : L("Show Picture", "恢复画面"))
+                        + " · \(d.number) · \(d.title.prefix(30))",
                     #selector(restoreMenu(_:)), image: d.isDisconnected ? "display" : "sun.max", display: d,
                     enabled: !d.isDisconnected || (!store.connectionBusy && !store.hostSwitchBusy))
             }
@@ -195,7 +204,7 @@ extension AppDelegate {
         let groups = sliderGroups(at: NSEvent.mouseLocation)
         menuCards.populate(menu, store: store, groups: groups)
         if !groups.isEmpty { menu.addItem(.separator()) }
-        command("打开屏幕管家", #selector(showWindow), image: "display.2")
+        command(L("Open ScreenPilot", "打开屏幕管家"), #selector(showWindow), image: "display.2")
         if !needsRecovery { recovery() }
         let adjustable = groups.joined().filter {
             $0.hardwareAvailable && store.controls.visible(.brightness, apple: $0.appleControl)
@@ -204,31 +213,39 @@ extension AppDelegate {
         if !adjustable.isEmpty { menu.addItem(routeMenu(adjustable)) }
         let active = store.liveDisplays.filter { !$0.shade.blackedOut }
         if !active.isEmpty {
-            let blackout = section("单屏黑屏", "moon")
-            blackout.addItem(.sectionHeader(title: "保留桌面 · 预览 12 秒 · 点击黑屏可恢复"))
+            let blackout = section(L("Blackout", "单屏黑屏"), "moon")
+            blackout.addItem(
+                .sectionHeader(title: L("Keep the desktop. Click to restore within 12s.", "保留桌面 · 预览 12 秒 · 点击黑屏可恢复")))
             for d in active {
                 command(
-                    "黑屏 · \(d.number) · \(d.title.prefix(30))", #selector(blackoutMenu(_:)),
+                    L("Blackout · \(d.number) · \(d.title.prefix(30))", "黑屏 · \(d.number) · \(d.title.prefix(30))"),
+                    #selector(blackoutMenu(_:)),
                     image: d.builtIn ? "laptopcomputer" : "display", display: d,
                     enabled: !store.scanning && !store.connectionBusy, in: blackout)
             }
         }
         command(
-            "识别屏幕", #selector(identify), image: "number.square", enabled: !store.liveDisplays.isEmpty && !store.scanning
+            L("Identify Displays", "识别屏幕"), #selector(identify), image: "number.square",
+            enabled: !store.liveDisplays.isEmpty && !store.scanning
         )
 
         let shared = store.sharedDisplays
         if !shared.isEmpty {
-            let hosts = section("主机切换", "arrow.left.arrow.right")
+            let hosts = section(L("Switch Hosts", "主机切换"), "arrow.left.arrow.right")
             let disconnect = hostMode == .disconnect
             for d in shared {
                 hosts.addItem(.sectionHeader(title: "\(d.number) · \(d.title.prefix(30))"))
                 command(
-                    "切到 Windows · HDMI 2", #selector(switchWindowsMenu(_:)), image: "desktopcomputer",
+                    L("Switch to Windows · HDMI 2", "切到 Windows · HDMI 2"), #selector(switchWindowsMenu(_:)),
+                    image: "desktopcomputer",
                     display: d, enabled: store.canSwitchToWindows(d, disconnect: disconnect), in: hosts
-                ).toolTip = disconnect ? "切换后停止这块屏幕的 Mac 输出" : "切换后保留 Mac 桌面"
+                ).toolTip =
+                    disconnect
+                    ? L("Stop Mac output after switching", "切换后停止这块屏幕的 Mac 输出")
+                    : L("Keep the Mac desktop after switching", "切换后保留 Mac 桌面")
                 command(
-                    "切回 Mac · HDMI 1", #selector(switchMacMenu(_:)), image: "laptopcomputer",
+                    L("Return to Mac · HDMI 1", "切回 Mac · HDMI 1"), #selector(switchMacMenu(_:)),
+                    image: "laptopcomputer",
                     display: d, enabled: store.canSwitchToMac(d), in: hosts)
             }
         }
@@ -236,20 +253,29 @@ extension AppDelegate {
         if store.displays.contains(where: \.builtIn) {
             menu.addItem(.separator())
             if store.displays.contains(where: { !$0.builtIn }) {
-                let recovery = store.outputRecovery.automaticallyRestores ? "15 秒后恢复输出" : "手动恢复"
+                let recovery =
+                    store.outputRecovery.automaticallyRestores
+                    ? L("Restore in 15s", "15 秒后恢复输出") : L("Manual restore", "手动恢复")
                 command(
-                    "仅用内置屏 · " + recovery, #selector(internalOnlyMenu), image: "laptopcomputer",
+                    L("Laptop Only · ", "仅用内置屏 · ") + recovery, #selector(internalOnlyMenu), image: "laptopcomputer",
                     enabled: store.canUseOnlyBuiltIn)
             }
-            command("睡眠模式 · 内置屏约 6%", #selector(sleepMenu), image: "moon.stars", enabled: store.canUseSleep)
+            if !store.sleepActive {
+                command(
+                    store.sleepSettings.menuTitle, #selector(sleepMenu), image: "moon.stars", enabled: store.canUseSleep
+                )
+            }
+            command(L("Sleep & Recovery…", "睡眠与恢复…"), #selector(showSleepSettings), image: "slider.horizontal.3")
         }
         if !store.outputPresets.isEmpty || !store.scenes.isEmpty {
             let submenu = NSMenu()
             submenu.autoenablesItems = false
             if !store.outputPresets.isEmpty {
-                submenu.addItem(.sectionHeader(title: "停止输出"))
+                submenu.addItem(.sectionHeader(title: L("Stop Output", "停止输出")))
                 for preset in store.outputPresets {
-                    let detail = preset.recovery.automaticallyRestores ? "15 秒后恢复" : "手动恢复"
+                    let detail =
+                        preset.recovery.automaticallyRestores
+                        ? L("Restore in 15s", "15 秒后恢复") : L("Manual restore", "手动恢复")
                     let item = submenu.addItem(
                         withTitle: "\(preset.name) · \(detail)", action: #selector(outputPresetMenu(_:)),
                         keyEquivalent: "")
@@ -259,7 +285,7 @@ extension AppDelegate {
                 }
             }
             if !store.scenes.isEmpty {
-                submenu.addItem(.sectionHeader(title: "亮度与黑屏"))
+                submenu.addItem(.sectionHeader(title: L("Brightness and Blackout", "亮度与黑屏")))
                 for scene in store.scenes {
                     let item = submenu.addItem(
                         withTitle: scene.name, action: #selector(sceneMenu(_:)), keyEquivalent: "")
@@ -268,17 +294,17 @@ extension AppDelegate {
                     item.isEnabled = !store.outputBusy && !store.applicableEntries(in: scene).isEmpty
                 }
             }
-            let presets = NSMenuItem(title: "预设与场景", action: nil, keyEquivalent: "")
-            presets.image = NSImage(systemSymbolName: "square.stack.3d.up", accessibilityDescription: nil)
+            let presets = NSMenuItem(title: L("Presets and Scenes", "预设与场景"), action: nil, keyEquivalent: "")
+            presets.image = menuCards.symbol("square.stack.3d.up")
             presets.submenu = submenu
             menu.addItem(presets)
         }
         switch store.controls.style {
         case .text:
             menu.addItem(.separator())
-            command("设置…", #selector(openControlPreferences), image: "gearshape").keyEquivalent = ","
-            command("检查更新…", #selector(checkUpdates), image: "arrow.down.circle")
-            command("退出并恢复屏幕", #selector(quit)).keyEquivalent = "q"
+            command(L("Settings…", "设置…"), #selector(openControlPreferences), image: "gearshape").keyEquivalent = ","
+            command(L("Check for Updates…", "检查更新…"), #selector(checkUpdates), image: "arrow.down.circle")
+            command(L("Quit and Restore Displays", "退出并恢复屏幕"), #selector(quit)).keyEquivalent = "q"
         case .icons:
             menu.addItem(.separator())
             let actions = NSMenuItem()
@@ -312,10 +338,10 @@ private struct FooterActions: View {
 
     var body: some View {
         HStack(spacing: 15) {
-            item("设置", "gearshape", settings)
-            item("检查更新", "arrow.down.circle", updates)
+            item(L("Settings", "设置"), "gearshape", settings)
+            item(L("Check for Updates", "检查更新"), "arrow.down.circle", updates)
             Spacer()
-            item("退出并恢复屏幕", "power", quit)
+            item(L("Quit and Restore Displays", "退出并恢复屏幕"), "power", quit)
         }.padding(.horizontal, 14)
     }
 

@@ -17,7 +17,7 @@ EXE = WINDOWS / "bin/Release/net48/ScreenPilotBridge.exe"
 # sources. Ship only known files, even for the copy embedded in the Mac app.
 SOURCE_FILES = (
     "AboutPanel.cs", "Build-and-Run.cmd", "Collect-Diagnostics.cmd", "DesktopSetup.cs",
-    "Disable-Startup.cmd", "Enable-Startup.cmd", "LocalControlPanel.cs",
+    "Disable-Startup.cmd", "Enable-Startup.cmd", "Launcher.cmd", "LocalControlPanel.cs", "Localization.cs",
     "Network-Diagnostics.cmd", "Network-Diagnostics.ps1", "Offline-USB-说明.md",
     "Reconfigure.cmd", "ScreenPilot.ico", "ScreenPilotBridge.cs", "ScreenPilotBridge.csproj",
     "Show-Pairing-Code.cmd", "Start-Local-Only.cmd", "ThirdPartyNotices.txt",
@@ -29,16 +29,21 @@ READY_FILES = ("开始使用.txt", "Network-Diagnostics.cmd", "Network-Diagnosti
 def portable_readme():
     """Keep the instructions offline. Point additional resources at this exact tag."""
     text = (ROOT / "README.md").read_text(encoding="utf-8")
-    marker = "<!-- end of cover -->"
-    if marker not in text:
-        raise ValueError("README cover boundary missing")
-    body = text.split(marker, 1)[1].lstrip()
     base = f"{PUBLIC}/blob/v{VERSION}/"
+
+    def links(match):
+        pairs = re.findall(r'<a href="([^"]+)"><img [^>]*alt="([^"]+)"[^>]*></a>', match[1])
+        if pairs:
+            return " · ".join(f"[{label}]({url})" for url, label in pairs)
+        return "" if "<img" in match[1] else match[0]
+
+    body = re.sub(r'<p align="center">(.*?)</p>', links, text, flags=re.DOTALL)
+    body = re.sub(r'<h1 align="center">([^<]+)</h1>', r'# \1', body)
     body = re.sub(r"\]\(((?:docs/|Vendor/|WindowsBridge/|CONTRIBUT|LICENSE)[^)\n]*)\)",
                   lambda match: "](" + base + quote(match[1], safe="/#") + ")", body)
-    return (f"# ScreenPilot {VERSION} · 屏幕管家\n\n"
-            f"[English](#english) · [中文](#中文) · [Downloads and updates · 下载与更新]"
-            f"({PUBLIC}/releases/tag/v{VERSION})\n\n" + body)
+    if "<img" in body or f"{base}docs/hardware-setup.md" not in body:
+        raise ValueError("The portable README is missing its documentation links")
+    return re.sub(r"\n{3,}", "\n\n", body).rstrip() + "\n"
 
 
 def check_build_paths(data, name):

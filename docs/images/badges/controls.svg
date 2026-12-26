@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="157" height="32" viewBox="0 0 157 32" role="img" aria-label="Display controls">
+  <title>Display controls</title>
+  <rect x=".5" y=".5" width="156" height="31" rx="8" fill="#eef6f4" stroke="#c5dbd5"/>
+  <g transform="translate(10,7) scale(.9)" fill="none" stroke="#08725e" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 17c-1.6-1.8-5-2-8-1.5v-12c3-.6 6.4-.2 8 1.5 1.6-1.7 5-2.1 8-1.5v12c-3-.5-6.4-.3-8 1.5ZM10 5v12"/></g>
+  <text x="90" y="21" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Arial,PingFang SC,Microsoft YaHei,sans-serif" font-weight="600" font-size="13" text-anchor="middle" fill="#143e39">Display controls</text>
+</svg>

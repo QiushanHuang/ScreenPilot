@@ -6,6 +6,7 @@ import SwiftUI
 struct WorkspaceLayout: Equatable {
     var narrow = false
     var compact = false
+    var tightControls = false
     var columns = false
     var inset: CGFloat { narrow ? 16 : 24 }
     var sidebar: CGFloat { narrow ? 166 : 182 }
@@ -13,6 +14,7 @@ struct WorkspaceLayout: Equatable {
     init() {}
     init(_ size: CGSize) {
         narrow = size.width < 872
+        tightControls = !narrow && size.width < 990
         compact = size.height < 746
         columns = size.width >= 1060
     }
@@ -38,7 +40,7 @@ struct Dashboard: View {
                         RecoveryStrip(store: store).padding(.horizontal, layout.inset).padding(.bottom, 12)
                     }
                     if navigation.page == .settings {
-                        SettingsTabs(category: $navigation.category)
+                        SettingsTabs(category: $navigation.category, narrow: layout.narrow)
                             .padding(.horizontal, layout.inset).padding(.bottom, layout.compact ? 12 : 16)
                     }
                     pages(layout)
@@ -52,6 +54,7 @@ struct Dashboard: View {
         }
         .preferredColorScheme(appearanceMode == "system" ? nil : appearanceMode == "dark" ? .dark : .light)
         .tint(AppPalette.accent)
+        .environment(\.locale, L10n.locale)
     }
 
     private func pages(_ layout: WorkspaceLayout) -> some View {
@@ -60,7 +63,9 @@ struct Dashboard: View {
                 Group {
                     switch navigation.page {
                     case .displays:
-                        DisplayOverview(store: store, layout: layout) { key in proxy.scrollTo(key, anchor: .center) }
+                        DisplayOverview(store: store, layout: layout, configureSleep: { navigation.settings(.sleep) }) {
+                            key in proxy.scrollTo(key, anchor: .center)
+                        }
                     case .presets:
                         OutputPresetPanel(store: store)
                     case .hosts:
@@ -94,12 +99,14 @@ private struct Sidebar: View {
     @ObservedObject var store: DisplayStore
     let width: CGFloat
     @State private var hovering: Page?
+    @FocusState private var focusedPage: Page?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 9) {
-                BrandMark().frame(width: 34, height: 32).accessibilityHidden(true)
-                Text("屏幕管家").font(.system(size: 18, weight: .bold))
+            HStack(spacing: width < 170 ? 5 : 9) {
+                BrandMark().frame(width: width < 170 ? 30 : 34, height: 32).accessibilityHidden(true)
+                Text(L("ScreenPilot", "屏幕管家")).font(.system(size: 18, weight: .bold)).lineLimit(1).minimumScaleFactor(
+                    0.88)
             }
             .padding(.leading, 8).padding(.top, 40).padding(.bottom, 32)
 
@@ -109,13 +116,14 @@ private struct Sidebar: View {
                     Button {
                         if !selected { navigation.page = page }
                     } label: {
-                        HStack(spacing: 11) {
+                        HStack(spacing: width < 170 ? 8 : 11) {
                             Image(systemName: page.symbol).font(.system(size: 15, weight: .medium)).frame(width: 21)
                             Text(page.title).font(.system(size: 14, weight: selected ? .semibold : .medium))
+                                .lineLimit(1).minimumScaleFactor(0.9)
                             Spacer(minLength: 0)
                         }
                         .foregroundStyle(selected ? AppPalette.accent : Color.primary)
-                        .padding(.horizontal, 13).frame(height: 42)
+                        .padding(.horizontal, width < 170 ? 10 : 13).frame(height: 42)
                         .background(
                             selected ? AppPalette.selected : hovering == page ? .primary.opacity(0.045) : .clear,
                             in: RoundedRectangle(cornerRadius: 11, style: .continuous)
@@ -123,6 +131,17 @@ private struct Sidebar: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    // The system's default rectangular halo does not follow
+                    // the sidebar pill. Keep the native button and tab order.
+                    .focused($focusedPage, equals: page)
+                    .focusEffectDisabled()
+                    .overlay(alignment: .leading) {
+                        if focusedPage == page {
+                            Capsule().fill(AppPalette.accent)
+                                .frame(width: 3, height: 19).padding(.leading, 5)
+                                .allowsHitTesting(false).accessibilityHidden(true)
+                        }
+                    }
                     .accessibilityIdentifier("page.\(page.rawValue)")
                     .keyboardShortcut(KeyEquivalent(Character(String(page.rawValue + 1))), modifiers: .command)
                     .accessibilityAddTraits(selected ? .isSelected : [])
@@ -139,7 +158,8 @@ private struct Sidebar: View {
                 HStack(spacing: 10) {
                     Image(systemName: "arrow.counterclockwise.circle.fill").font(.system(size: 23))
                     VStack(alignment: .leading, spacing: 5) {
-                        Text("恢复所有屏幕").font(.system(size: 13, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.92)
+                        Text(L("Restore All", "恢复所有屏幕")).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                            .minimumScaleFactor(0.92)
                         if store.recoveryShortcutAvailable {
                             Text("⌃ ⌥ ⌘ R").font(.system(size: 12, weight: .medium))
                                 .accessibilityLabel("Control Option Command R")
@@ -154,10 +174,13 @@ private struct Sidebar: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("recovery.all")
-            .accessibilityLabel("恢复所有屏幕")
-            .help("清除软件黑屏与调暗，重新连接已停止的输出。硬件休眠可能需要实体按键唤醒。")
+            .accessibilityLabel(L("Restore All", "恢复所有屏幕"))
+            .help(
+                L(
+                    "Remove covers and reconnect stopped outputs. A sleeping monitor may need a physical wake button.",
+                    "清除软件黑屏与调暗，重新连接已停止的输出。硬件休眠可能需要实体按键唤醒。"))
             if !store.recoveryShortcutAvailable {
-                Label("全局快捷键不可用", systemImage: "exclamationmark.triangle")
+                Label(L("Shortcut unavailable", "全局快捷键不可用"), systemImage: "exclamationmark.triangle")
                     .font(.caption).foregroundStyle(AppPalette.warning).padding(.leading, 8).padding(.top, 8)
             }
         }
@@ -174,18 +197,24 @@ private struct PageHeader: View {
     let compact: Bool
 
     private var subtitle: String {
-        if store.scanning { return "正在检测显示器…" }
+        if store.scanning { return L("Detecting displays…", "正在检测显示器…") }
         if !store.banner.isEmpty, !store.connectionRecoveryFailed { return store.banner }
         switch page {
         case .displays:
             let live = store.liveDisplays
             let hardware = live.filter(\.hardwareAvailable).count
-            return "\(live.count) 块正在输出" + (hardware == 0 ? "" : "  ·  \(hardware) 块可读取背光")
+            return L(
+                "\(live.count) active  ·  \(hardware) with backlight control",
+                "\(live.count) 块正在输出" + (hardware == 0 ? "" : "  ·  \(hardware) 块可读取背光"))
         case .presets:
-            return "\(store.outputPresets.count) 个输出预设  ·  \(store.scenes.count) 个亮度与黑屏场景"
+            return L(
+                "Output presets \(store.outputPresets.count)  ·  Scenes \(store.scenes.count)",
+                "\(store.outputPresets.count) 个输出预设  ·  \(store.scenes.count) 个亮度与黑屏场景")
         case .hosts:
             let count = store.sharedDisplays.count
-            return count == 0 ? "尚未配置共享显示器" : "\(count) 块共享显示器"
+            return count == 0
+                ? L("No shared display configured", "尚未配置共享显示器")
+                : L(count == 1 ? "1 shared display" : "\(count) shared displays", "\(count) 块共享显示器")
         case .settings:
             return ""
         }
@@ -207,17 +236,19 @@ private struct PageHeader: View {
                 Button {
                     store.identify()
                 } label: {
-                    Label("识别屏幕", systemImage: "number.square")
+                    Label(L("Identify", "识别屏幕"), systemImage: "number.square")
                 }
                 .disabled(store.liveDisplays.isEmpty || store.scanning)
-                .help("在每块屏幕上显示编号和名称")
+                .help(L("Show the number and name on each display", "在每块屏幕上显示编号和名称"))
                 Button {
                     Task { await store.refresh() }
                 } label: {
                     Image(systemName: "arrow.clockwise")
                 }
                 .keyboardShortcut("r", modifiers: .command)
-                .accessibilityLabel("重新检测显示器").help("重新检测显示器  ⌘R")
+                .accessibilityLabel(L("Detect displays again", "重新检测显示器")).help(
+                    L("Detect displays again  ⌘R", "重新检测显示器  ⌘R")
+                )
                 .disabled(store.scanning || store.connectionBusy || store.hostSwitchBusy)
             }
         }
@@ -232,7 +263,7 @@ private struct RecoveryStrip: View {
         HStack(spacing: 10) {
             if store.connectionRecoveryFailed {
                 VStack(alignment: .leading, spacing: 4) {
-                    Label("布局恢复未完成", systemImage: "exclamationmark.triangle.fill")
+                    Label(L("Layout not restored", "布局恢复未完成"), systemImage: "exclamationmark.triangle.fill")
                         .foregroundStyle(AppPalette.warning)
                     if let reason = store.recoveryError {
                         Text(reason).lineLimit(2).font(.caption).foregroundStyle(AppPalette.secondary).help(reason)
@@ -240,25 +271,36 @@ private struct RecoveryStrip: View {
                 }
             } else {
                 Label(
-                    store.connectionUUIDs.isEmpty ? "正在核对原布局" : "\(store.connectionUUIDs.count) 块已停止输出",
+                    store.connectionUUIDs.isEmpty
+                        ? L("Checking layout", "正在核对原布局")
+                        : L("Stopped outputs \(store.connectionUUIDs.count)", "\(store.connectionUUIDs.count) 块已停止输出"),
                     systemImage: "display")
                 if store.connectionBusy {
                     ProgressView().controlSize(.small)
-                    if !store.connectionUUIDs.isEmpty { Text(store.restoring ? "正在恢复…" : "正在更新…") }
+                    if !store.connectionUUIDs.isEmpty {
+                        Text(store.restoring ? L("Restoring…", "正在恢复…") : L("Updating…", "正在更新…"))
+                    }
                 } else if store.connectionPreview, let deadline = store.connection.deadline {
                     Countdown(deadline: deadline)
                 } else {
-                    Text("手动恢复").foregroundStyle(AppPalette.secondary)
+                    Text(L("Manual recovery", "手动恢复")).foregroundStyle(AppPalette.secondary)
                 }
             }
             Spacer(minLength: 0)
             if store.connectionPreview && !store.connectionBusy && !store.hostSwitchBusy {
-                Button("保持关闭") { store.keepDisconnected() }.help("取消本次所有已停止输出屏幕的倒计时")
+                Button(L("Keep Off", "保持关闭")) { store.keepDisconnected() }.help(
+                    L("Cancel the countdown for all stopped outputs", "取消本次所有已停止输出屏幕的倒计时"))
             }
-            Button(store.connectionRecoveryFailed ? "重试恢复" : "恢复输出") { store.requestConnectionRestore() }
-                .buttonStyle(.borderedProminent)
-                .disabled(store.restoring)
-                .help("请求重新连接所有已停止输出的屏幕")
+            Button(store.connectionRecoveryFailed ? L("Retry", "重试恢复") : L("Reconnect", "恢复输出")) {
+                if store.sleepActive && !store.returningFromSleep {
+                    store.restoreAll()
+                } else {
+                    store.requestConnectionRestore()
+                }
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(store.restoring)
+            .help(L("Reconnect all stopped outputs", "请求重新连接所有已停止输出的屏幕"))
         }
         .font(.callout.weight(.medium))
         .padding(.horizontal, 16).padding(.vertical, 11)

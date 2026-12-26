@@ -6,7 +6,8 @@ import DisplayCore
     @Published var devices: [USBInputDevice] = []
     @Published private(set) var watching = false
     @Published private(set) var scanning = false
-    @Published private(set) var issue: String?
+    @Published private var issueText: InterfaceMessage?
+    var issue: String? { issueText?.text }
     var changed: ((TimeInterval) -> Void)?
     let preview: Bool
     private let makeSource: () -> USBEventSource
@@ -31,7 +32,7 @@ import DisplayCore
             monitor = nil
             watching = false
             scanning = false
-            issue = nil
+            issueText = nil
             devices = []
         }
     }
@@ -45,7 +46,7 @@ import DisplayCore
         }
         monitor = source
         scanning = true
-        issue = nil
+        issueText = nil
         source.start()
     }
 
@@ -58,7 +59,7 @@ import DisplayCore
             let baseline = !watching
             let different = list != devices
             guard baseline || different || confirmation else { return }
-            if issue != nil { issue = nil }
+            if issue != nil { issueText = nil }
             if baseline { watching = true }
             if different { devices = list }
             changed?(time)
@@ -66,9 +67,9 @@ import DisplayCore
             watching = false
             if !devices.isEmpty { devices = [] }
             if case .registrationFailed = result {
-                issue = "无法监听 USB 设备，请重试"
+                issueText = InterfaceMessage("Couldn’t monitor USB devices. Try again.", "无法监听 USB 设备，请重试")
             } else {
-                issue = "暂时无法读取 USB 设备，已暂停本机联动"
+                issueText = InterfaceMessage("Couldn’t read USB devices. Local switching paused.", "暂时无法读取 USB 设备，已暂停本机联动")
             }
             changed?(ProcessInfo.processInfo.systemUptime)
         }
@@ -210,10 +211,12 @@ private final class IOKitUSBSource: USBEventSource {
             let location = (p["LocationID"] as? NSNumber)?.uint32Value ?? 0
             guard vendor != 0, location != 0 else { continue }
             let id = String(format: "%04X:%04X:%08X:%d", vendor, product, location, usage)
-            let label = (p["Product"] as? String ?? "USB 设备") + String(format: " · %04X:%04X · 接口 %08X", vendor, product, location)
+            let name = p["Product"] as? String
+            let label = (name ?? "USB 设备") + String(format: " · %04X:%04X · 接口 %08X", vendor, product, location)
+            let english = (name ?? "USB device") + String(format: " · %04X:%04X · Port %08X", vendor, product, location)
             var instance: UInt64 = 0
             if IORegistryEntryGetRegistryEntryID(service, &instance) != KERN_SUCCESS { instance = 0 }
-            found[id, default: USBInputDevice(id: id, label: label, keyboard: usage == 6)].instances.insert(instance)
+            found[id, default: USBInputDevice(id: id, label: label, keyboard: usage == 6, englishLabel: english)].instances.insert(instance)
         }
         guard IOIteratorIsValid(iterator) != 0 else { return nil }
         return found.values.sorted { $0.id < $1.id }

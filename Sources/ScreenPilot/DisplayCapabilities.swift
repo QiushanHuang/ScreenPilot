@@ -70,15 +70,14 @@ extension DisplayStore {
         defer { if epoch == generation { display.probing = false } }
         guard ControlPolicy.canWrite(display.key, among: liveKeys) else {
             clearHardwareReadings(display)
-            display.publishIfChanged(\.note, "软件调暗 · 硬件标识不可用")
-            display.publishIfChanged(\.probeDetail, display.note)
+            display.publishIfChanged(\.probeDiagnostics, ProbeDiagnostics(note: .noIdentity, rows: [.note]))
             return
         }
         let features = display.probeFeatures(options: controls, manual: manual)
         guard !features.isEmpty else {
             clearHardwareReadings(display)
-            display.publishIfChanged(\.note, !display.tuning.ddcEnabled ? "已停用 DDC" : "未自动读取，请按需检测")
-            display.publishIfChanged(\.probeDetail, display.note)
+            let status: ProbeDiagnostics.Note = display.tuning.ddcEnabled ? .manualOnly : .ddcDisabled
+            display.publishIfChanged(\.probeDiagnostics, ProbeDiagnostics(note: status, rows: [.note]))
             return
         }
         let tuning = display.tuning
@@ -124,6 +123,7 @@ extension DisplayStore {
             display.publishIfChanged(\.powerSupported, features.contains("power") && result.power?.ok == true)
             display.publishIfChanged(\.input, display.inputSupported ? result.input?.current : nil)
             display.publishIfChanged(\.power, display.powerSupported ? result.power?.current : nil)
+            let status: ProbeDiagnostics.Note
             if let hp = display.hardwarePercent {
                 // Do not discard an active software shade when a screen comes
                 // back online. A clean connection uses the latest HDR state.
@@ -140,46 +140,40 @@ extension DisplayStore {
                         ? tuning.brightnessPercent(hardware: hp, software: display.shade.dimPercent) : hp
                 }
                 if display.mode == .software { display.brightness = display.shade.dimPercent }
-                let note =
-                    display.mode == .software
-                    ? display.brightnessMethod : display.appleControl ? "原生背光 · 已读取" : "DDC 背光 · 已读取"
-                display.publishIfChanged(\.note, note)
+                status = display.mode == .software ? .software : display.appleControl ? .nativeRead : .ddcRead
             } else {
                 display.publishIfChanged(\.mode, .software)
                 display.brightness = display.shade.dimPercent
-                display.publishIfChanged(\.note, "软件调暗 · 硬件亮度未验证")
+                status = .unverified
             }
-            func detail(_ channel: ControlChannel, _ feature: FeatureRead?) -> String? {
+            func detail(_ channel: ControlChannel, _ feature: FeatureRead?) -> ProbeDiagnostics.Row? {
                 guard features.contains(channel.rawValue) else { return nil }
                 if let reading = values[channel] {
-                    return "\(channel.label)  \(reading.raw) / \(reading.maximum)"
+                    return .reading(channel, reading.raw, reading.maximum)
                 }
-                return "\(channel.label)  " + (feature?.error ?? "未通过读回或范围检查")
+                return .invalidReading(channel, feature?.error)
             }
-            var lines: [String] = []
+            var lines: [ProbeDiagnostics.Row] = []
             lines.reserveCapacity(7)
             let readings: [FeatureRead?] = [result.brightness, result.volume, result.contrast]
             if readings.contains(where: { $0?.error?.contains("0xe0114000") == true }) {
-                lines.append("系统已识别这块屏幕，但此连接未能传递控制请求。若 DDC/CI 已开启，可尝试直连 DisplayPort。")
+                lines.append(.linkIssue)
             }
-            if display.isExternalHDR { lines.append("HDR 已开启  ·  当前使用" + display.brightnessMethod) }
-            if let text = detail(.brightness, result.brightness) { lines.append(text) }
-            if let text = detail(.volume, result.volume) { lines.append(text) }
-            if let text = detail(.contrast, result.contrast) { lines.append(text) }
+            if display.isExternalHDR { lines.append(.hdr) }
+            if let row = detail(.brightness, result.brightness) { lines.append(row) }
+            if let row = detail(.volume, result.volume) { lines.append(row) }
+            if let row = detail(.contrast, result.contrast) { lines.append(row) }
             if features.contains("input") {
-                let input = display.inputSupported ? inputName(display.input) : (result.input?.error ?? "不适用")
-                lines.append("输入  " + input)
+                lines.append(display.inputSupported ? .input(display.input) : .inputFailure(result.input?.error))
             }
             if features.contains("power") {
-                let power = display.powerSupported ? "读回正常，实际结果需观察" : (result.power?.error ?? "不适用")
-                lines.append("电源  " + power)
+                lines.append(display.powerSupported ? .power : .powerFailure(result.power?.error))
             }
-            display.publishIfChanged(\.probeDetail, lines.joined(separator: "\n"))
+            display.publishIfChanged(\.probeDiagnostics, ProbeDiagnostics(note: status, rows: lines))
         } catch {
             guard epoch == generation, !Task.isCancelled else { return }
             clearHardwareReadings(display)
-            display.publishIfChanged(\.note, "软件调暗可用")
-            display.publishIfChanged(\.probeDetail, error.localizedDescription)
+            display.publishIfChanged(\.probeDiagnostics, .failed(error, manual: manual))
             if manual { display.error = error.localizedDescription }
         }
     }

@@ -1,31 +1,69 @@
-屏幕管家 · Windows 伴侣 1.10.0
+屏幕管家 · ScreenPilot Windows companion 1.11.0
 
-在 Windows 本机切换共享显示器的输入源，无需配对。希望 Mac 也能请求切回画面，或根据键鼠接入自动切换时，再配置局域网配对。
+中文在前，English follows below.
+在首次设置或“配对与设置”中选择语言。Choose a language during setup or under Pairing and settings.
 
-首次打开
 
-1. 将共享显示器的 HDMI 1 接到 Mac，HDMI 2 接到 Windows。在显示器实体菜单开启 DDC/CI，先用显示器按键确认两路画面和切回方法。
-2. 解压整个压缩包，双击 ScreenPilotBridge.exe。首次打开时选择这块显示器，保存选择不会切屏。支持 Windows 10/11，需要 .NET Framework 4.8。此版本未做代码签名。
-3. 在“显示器”页或右键系统托盘图标，选“切到 Mac · HDMI 1”或“切到 Windows · HDMI 2”。两次切换之间有 5 秒冷却。命令发出后请观察画面，部分显示器会拒绝来自非当前输入的控制。
-4. 关闭窗口只会收起到托盘。双击图标可重新打开，完全退出请右键图标选“退出”。
+简体中文
 
-安装和更新
+先试本机切换
 
-在“配对与设置”选“安装到本机并创建桌面入口”，从托盘退出后使用桌面上的“屏幕管家”。如需登录后自动运行，选“设置开机启动”，也可随时在同页取消。
-更新时先从托盘退出旧版，解压新版并运行，再用安装按钮更新桌面入口对应的程序。配置和日志保存在 %APPDATA%\ScreenPilotBridge，安装目录为 %LOCALAPPDATA%\ScreenPilotBridge。
+1. 将共享显示器的 HDMI 1 接到 Mac，HDMI 2 接到 Windows。在显示器实体菜单开启 DDC/CI，先用按键确认两路画面和切回方法。
+2. 解压整个压缩包，双击 ScreenPilotBridge.exe。首次打开时选择共享显示器。保存选择不会切换输入源。支持 Windows 10/11，需要 .NET Framework 4.8。此版本未做代码签名。
+3. 在“显示器”页或右键系统托盘图标，选择“切到 Mac · HDMI 1”或“切到 Windows · HDMI 2”。本机手动切换无需网络配对。两次切换之间有 5 秒冷却。请观察实际画面，部分显示器会拒绝来自非当前输入的控制。
+4. 关闭窗口只会收起到托盘。双击托盘图标可重新打开。完全退出请右键图标选择“退出”。
+
+语言、安装和更新
+
+“配对与设置”顶部可选“跟随系统”“简体中文”或“English”。跟随系统时，中文 Windows 显示简体中文，其他语言显示英文。切换即时生效，保存在当前账户下，不更改系统语言、配对或 USB 规则。系统文件选择器、原始诊断输出和设备名称可能仍使用系统语言。
+在同页选择“安装到本机并创建桌面入口”，从托盘退出，再从桌面打开。首次安装的入口名为“屏幕管家”或“ScreenPilot”。已有入口保留原名。若希望登录后自动运行，选择“设置开机启动”，也可在同页取消。
+更新时先从托盘退出旧版，解压并运行新版，再用安装按钮更新桌面入口对应的程序。设置和日志保存在 %APPDATA%\ScreenPilotBridge，程序安装在 %LOCALAPPDATA%\ScreenPilotBridge。
 
 与 Mac 联动（可选）
 
-1. Mac 端的主机切换需要已验证的本地显示器映射。公开版不附带个人映射，配置方法见 https://github.com/QiushanHuang/ScreenPilot/blob/main/docs/hardware-setup.md
-2. 两端连接同一局域网。在 Windows 的“配对与设置”选“配置网络配对”，选择与 Mac 通信的网卡并填写 Mac 局域网 IPv4 地址。保存后从托盘退出，再重新打开。
-3. 选“复制网络配对码”，只粘贴到自己的 Mac 上，在“Windows 配对”中保存并测试连接。请勿分享配对码。两端升级后先成功连接一次，便于地址变化后重新发现。
-4. 在两端的“USB 自动切换”中选定共享键盘、鼠标和触发条件，再启用自动切换。看不出哪个是共享接口时，先关闭自动切换，操作 USB 切换器并观察哪个接口随之消失或出现。
-5. 接入 Mac 对应 HDMI 1，接入 Windows 对应 HDMI 2。启动或拔出不会触发切换。两端程序都应保持运行。断网期间请手动切换。
+1. Mac 端主机切换需要经过验证的本地显示器映射。公开包不包含个人映射。配置方法见本文件末尾的硬件说明。
+2. 让两台电脑连接同一局域网。在 Windows 的“配对与设置”中选择“配置网络配对”，选择与 Mac 通信的网卡，填写 Mac 的局域网 IPv4 地址。保存后从托盘退出，再重新打开。
+3. 选择“复制网络配对码”，只粘贴到自己的 Mac 上，在“Windows 配对”中保存并测试连接。请勿分享配对码。两端升级后先成功连接一次，便于地址变化后重新发现。
+4. 在两端的 USB 设置中选定共享键盘、鼠标和触发条件，再启用自动切换。不确定哪个是共享接口时，先关闭自动切换，操作 USB 切换器并观察哪个接口随之消失或出现。
+5. 接入 Mac 对应 HDMI 1，接入 Windows 对应 HDMI 2。启动或拔出不会触发切换。两端程序都应保持运行。断网时请手动切换。
 
-遇到问题
+排查问题
 
-没有画面时先用显示器实体按键切回原输入。遇到雪花屏或反复切换，请停用自动切换，在恢复可用画面后再排查连接。
-在“配对与设置”选“导出本机日志”可将事件记录保存到指定位置。“网络诊断并保存报告”会检查网络和到 Microsoft 的连接，报告保存在桌面。分享前请检查网络地址和设备信息。
+没有画面时先用显示器实体按键切回原输入。遇到雪花屏或反复切换，请停用自动切换，恢复画面后再排查接线。
+在“配对与设置”中选择“导出本机日志”可将事件记录保存到指定位置。“网络诊断并保存报告”会检查网络和到 Microsoft 的连接，报告保存在桌面。分享前请检查网络地址和设备信息。
 
-在“关于”页可查看版本和许可。项目说明与更新见 https://github.com/QiushanHuang/ScreenPilot
+
+English
+
+Try local switching first
+
+1. Connect the Mac to HDMI 1 and the Windows PC to HDMI 2 on the same display. Enable DDC/CI in the display menu. Use the physical buttons to check both inputs and confirm how to switch back.
+2. Extract the entire ZIP and open ScreenPilotBridge.exe. Select the shared display on first launch. Saving the selection does not switch inputs. Requires Windows 10 or 11 and .NET Framework 4.8. This build is unsigned.
+3. On the Display tab or in the tray menu, choose Switch to Mac · HDMI 1 or Switch to Windows · HDMI 2. Local switching works without pairing. Wait five seconds between switches. Check the picture after each command, as some displays reject requests from an inactive input.
+4. Closing the window keeps ScreenPilot in the system tray. Double-click its icon to reopen the window. Right-click and choose Quit to exit.
+
+Language, installation and updates
+
+At the top of Pairing and settings, select System, 简体中文 or English. System uses Simplified Chinese on Chinese versions of Windows and English otherwise. The setting takes effect immediately for this app and account only. It leaves Windows preferences, pairing and USB rules unchanged. System file pickers, raw diagnostic output and device names may still use the system language.
+Choose Install and add shortcut, quit from the tray, then open the desktop shortcut. New shortcuts use ScreenPilot or 屏幕管家. Existing shortcuts keep their names. You can enable Start at sign-in or disable startup on the same tab.
+To update, quit the old version from the tray, extract and run the new version, then use the install button to update the desktop app. Settings and logs live in %APPDATA%\ScreenPilotBridge. The app installs in %LOCALAPPDATA%\ScreenPilotBridge.
+
+Pair with a Mac (optional)
+
+1. Host switching on the Mac requires a verified local display mapping. Public builds do not include personal mappings. See Hardware setup below.
+2. Connect both computers to the same local network. On Windows, open Pairing and settings, choose Set up pairing, select the adapter that connects to your Mac and enter the Mac’s LAN IPv4 address. Save, quit from the tray and reopen ScreenPilot.
+3. Choose Copy pairing code. Paste the code only on your own Mac, save it under Windows pairing and test the connection. Keep the code private. After upgrading both apps, connect once so they can rediscover each other after an address change.
+4. In the USB settings on both computers, choose the shared keyboard and mouse interfaces and the trigger. Enable automatic switching on both. If unsure which interface to select, turn off automatic switching, use your USB switch and note which devices disappear and return.
+5. A connection to Mac requests HDMI 1. A connection to Windows requests HDMI 2. Startup and disconnection do not trigger a switch. Keep both apps running. Use manual switching during a network outage.
+
+Troubleshooting
+
+If the display goes blank, switch back using its physical buttons. For static or repeated switching, disable automatic switching, restore a stable picture and check the cables.
+Under Pairing and settings, choose Export local logs to save the event history. Run network diagnostics tests connectivity to Microsoft and saves a report to your desktop. Check network addresses and device information before sharing.
+
+硬件说明 · Hardware setup
+https://github.com/QiushanHuang/ScreenPilot/blob/v1.11.0/docs/hardware-setup.md
+
+项目与更新 · Project and updates
+https://github.com/QiushanHuang/ScreenPilot
 © 2026 QiushanHuang

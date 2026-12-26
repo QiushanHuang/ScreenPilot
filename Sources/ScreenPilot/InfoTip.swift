@@ -1,3 +1,4 @@
+import DisplayCore
 import SwiftUI
 
 /// Supplemental details stay available to mouse, keyboard and VoiceOver users.
@@ -14,7 +15,7 @@ struct InfoTip: View {
         }
         .buttonStyle(.plain)
         .foregroundStyle(.secondary)
-        .accessibilityLabel("\(title)说明")
+        .accessibilityLabel(L("About \(title)", "\(title)说明"))
         .help(title)
         .popover(isPresented: $showing, arrowEdge: .bottom) {
             Text(message)

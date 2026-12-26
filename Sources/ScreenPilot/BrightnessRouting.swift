@@ -26,9 +26,9 @@ enum BrightnessPreference: String, CaseIterable {
 
     var title: String {
         switch self {
-        case .automatic: "自动"
-        case .hardware: "硬件背光"
-        case .software: "软件调暗"
+        case .automatic: L("Automatic", "自动")
+        case .hardware: L("Hardware Backlight", "硬件背光")
+        case .software: L("Software Dimming", "软件调暗")
         }
     }
 }
@@ -40,21 +40,25 @@ extension DisplayModel {
     }
     var brightnessMethod: String {
         switch mode {
-        case .software: return isExternalHDR ? "HDR 软件调暗" : "软件亮度"
-        case .hardware: return usesHybrid ? "混合亮度" : "背光亮度"
+        case .software: return isExternalHDR ? L("HDR Dimming", "HDR 软件调暗") : L("Software Dimming", "软件亮度")
+        case .hardware: return usesHybrid ? L("Hybrid Brightness", "混合亮度") : L("Backlight", "背光亮度")
         }
     }
     var menuMethod: String {
         switch mode {
-        case .software: return isExternalHDR ? "HDR · 软件" : "软件"
-        case .hardware: return usesHybrid ? "混合" : appleControl ? "原生" : "背光"
+        case .software: return isExternalHDR ? L("HDR · Software", "HDR · 软件") : L("Software", "软件")
+        case .hardware: return usesHybrid ? L("Hybrid", "混合") : appleControl ? L("Native", "原生") : L("Backlight", "背光")
         }
     }
     var brightnessHelp: String {
         if isExternalHDR {
-            return "这块屏幕已开启 HDR。部分屏幕会返回新的背光数值，但画面亮度不变。自动模式使用软件遮罩，保留 HDR 和硬件背光。"
+            return L(
+                "HDR is on. Some displays report a new backlight level without changing the picture. Automatic uses a software overlay to keep HDR and the hardware level intact.",
+                "这块屏幕已开启 HDR。部分屏幕会返回新的背光数值，但画面亮度不变。自动模式使用软件遮罩，保留 HDR 和硬件背光。")
         }
-        return "软件调暗只改变画面，背光功耗不变。如果背光数值改变但画面不变，可以单独为这块屏幕选择软件调暗。"
+        return L(
+            "Software dimming leaves the backlight alone. Try it for this display if the backlight reading changes but the picture stays the same.",
+            "软件调暗只改变画面，背光功耗不变。如果背光数值改变但画面不变，可以单独为这块屏幕选择软件调暗。")
     }
 }
 
@@ -63,6 +67,7 @@ extension DisplayStore {
         guard canAdjust(.brightness, on: display), !display.busy, !hostSwitchBusy,
             preference != .hardware || display.hardwareAvailable
         else { return }
+        rememberBrightnessEdit(display)
         display.brightnessPreference = preference
         if display.mode != display.preferredMode {
             selectMode(display.preferredMode, for: display)

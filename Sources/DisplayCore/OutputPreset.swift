@@ -20,23 +20,27 @@ public struct OutputPreset:Codable,Identifiable,Sendable {
     public func pending(known: [DeviceKey], stopped: Set<String>) throws -> [DeviceKey] {
         let selected = try resolve(among: known)
         guard selected.allSatisfy(\.hasPhysicalIdentity) else {
-            throw BridgeFailure("无法确认屏幕身份，请重新选择")
+            throw BridgeFailure("Could not identify the display. Select it again.", "无法确认屏幕身份，请重新选择")
         }
         let remaining = selected.filter { !stopped.contains($0.uuid) }
         guard remaining.count < known.filter({ !stopped.contains($0.uuid) }).count else {
-            throw BridgeFailure("至少需要保留一块正在输出的屏幕")
+            throw BridgeFailure("Keep at least one display active.", "至少需要保留一块正在输出的屏幕")
         }
         return remaining
     }
     public func resolve(among devices:[DeviceKey]) throws -> [DeviceKey] {
-        guard !targets.isEmpty else { throw BridgeFailure("请至少选择一块屏幕") }
+        guard !targets.isEmpty else { throw BridgeFailure("Select at least one display.", "请至少选择一块屏幕") }
         var result:[DeviceKey]=[]
         for target in targets {
             let matches=devices.filter { $0.uuid==target.uuid && $0.location==target.location }
-            guard matches.count==1,let device=matches.first,ControlPolicy.canWrite(device,among:devices),!result.contains(device) else { throw BridgeFailure("预设中的显示器未连接、接口已改变或身份不唯一，请重新选择") }
+            guard matches.count==1,let device=matches.first,ControlPolicy.canWrite(device,among:devices),!result.contains(device) else {
+                throw BridgeFailure(
+                    "A display in this preset is disconnected, has changed ports, or cannot be uniquely identified. Select it again.",
+                    "预设中的显示器未连接、接口已改变或身份不唯一，请重新选择")
+            }
             result.append(device)
         }
-        guard result.count<devices.count else { throw BridgeFailure("至少需要保留一块正在输出的屏幕") }
+        guard result.count<devices.count else { throw BridgeFailure("Keep at least one display active.", "至少需要保留一块正在输出的屏幕") }
         return result
     }
 }

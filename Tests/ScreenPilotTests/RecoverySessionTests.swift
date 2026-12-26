@@ -63,6 +63,27 @@ import XCTest
         XCTFail("Timed out waiting for fixture transition")
     }
 
+    func testSleepRestoresLevelsAfterTheIndependentGuardReleasesItsLease() async throws {
+        let (root, store) = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        store.sleepSettings.panel = .software
+        store.sleepSettings.level = 19
+        let portrait = store.displays[2]
+        store.setBrightness(46, for: portrait)
+        await store.onlyBuiltIn(sleep: true)
+        XCTAssertTrue(store.sleepActive)
+        XCTAssertEqual(store.connectionUUIDs.count, 2)
+        XCTAssertEqual(store.displays[0].brightness, 19)
+        XCTAssertFalse(store.connectionPreview)
+        store.restoreAll()
+        XCTAssertTrue(store.returningFromSleep)
+        try await waitUntil { !store.connectionBusy && store.connection.directory == nil && !store.sleepActive }
+        XCTAssertEqual(self.calls(root), ["capture", "disable", "disable", "restore"])
+        XCTAssertEqual(store.liveDisplays.count, 3)
+        XCTAssertEqual(store.displays.map(\.brightness), [64, 78, 46])
+        XCTAssertEqual(store.displays[0].mode, .hardware)
+    }
+
     func testEmergencyRestoreDuringCaptureNeverDisables() async throws {
         let (root, store) = try fixture()
         defer { try? FileManager.default.removeItem(at: root) }

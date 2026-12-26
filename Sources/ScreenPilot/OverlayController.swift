@@ -85,7 +85,7 @@ private final class ShadePanel: NSPanel {
                 rootView: VStack(spacing: 6) {
                     Text("\(d.number)").font(.system(size: 68, weight: .bold, design: .rounded))
                     Text(d.title).font(.system(size: 16, weight: .medium)).lineLimit(1)
-                    Text(d.isMain ? "主显示器" : "显示器").font(.caption).foregroundStyle(.secondary)
+                    Text(d.isMain ? L("Main Display", "主显示器") : L("Display", "显示器")).font(.caption).foregroundStyle(.secondary)
                 }.foregroundStyle(.white).frame(width: 230, height: 170).background(
                     .black.opacity(0.85), in: RoundedRectangle(cornerRadius: 24)))
             present(p)
@@ -106,18 +106,18 @@ private struct BlackoutSurface: View {
     var body: some View {
         ZStack {
             Color.black.contentShape(Rectangle()).onTapGesture(perform: restore)
-                .accessibilityLabel("恢复屏幕").accessibilityAddTraits(.isButton).accessibilityAction { restore() }
+                .accessibilityLabel(L("Restore Display", "恢复屏幕")).accessibilityAddTraits(.isButton).accessibilityAction { restore() }
             if let deadline {
                 VStack(spacing: 12) {
                     Image(systemName: "moon.fill").font(.system(size: 28)).foregroundStyle(.mint)
-                    Text("屏幕 \(number) 已黑屏").font(.title2.weight(.semibold))
+                    Text(L("Display \(number) is blacked out", "屏幕 \(number) 已黑屏")).font(.title2.weight(.semibold))
                     Countdown(deadline: deadline)
-                    Text("保持后，点击屏幕即可恢复").font(.callout).foregroundStyle(.secondary)
+                    Text(L("Click anywhere to restore the picture, even after choosing Keep.", "保持后，点击屏幕即可恢复")).font(.callout).foregroundStyle(.secondary)
                     HStack(spacing: 14) {
-                        Button("恢复屏幕", action: restore).buttonStyle(.bordered)
-                        Button("保持黑屏", action: keep).buttonStyle(.borderedProminent).tint(.mint)
+                        Button(L("Restore Display", "恢复屏幕"), action: restore).buttonStyle(.bordered)
+                        Button(L("Keep Blackout", "保持黑屏"), action: keep).buttonStyle(.borderedProminent).tint(.mint)
                     }
-                    Text("也可从菜单栏恢复所有屏幕").font(.caption).foregroundStyle(.secondary)
+                    Text(L("You can also restore all displays from the menu bar.", "也可从菜单栏恢复所有屏幕")).font(.caption).foregroundStyle(.secondary)
                 }.padding(28).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 22))
             }
         }.preferredColorScheme(.dark).ignoresSafeArea()
@@ -131,7 +131,7 @@ struct Countdown: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             let seconds = max(0, Int(ceil(deadline.timeIntervalSince(context.date))))
-            Label(seconds == 0 ? "正在恢复…" : "\(seconds) 秒后恢复", systemImage: "timer")
+            Label(seconds == 0 ? L("Restoring…", "正在恢复…") : L("Restoring in \(seconds)s", "\(seconds) 秒后恢复"), systemImage: "timer")
                 .monospacedDigit()
         }
     }

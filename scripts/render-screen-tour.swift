@@ -4,6 +4,7 @@ import AppKit
 import ImageIO
 import UniformTypeIdentifiers
 
+let chinese = CommandLine.arguments.contains("--zh")
 let width = 1440, height = 320
 let chapter = 88, count = 4 * chapter
 let space = CGColorSpace(name: CGColorSpace.sRGB)!
@@ -112,15 +113,20 @@ struct Artwork {
             box(Rect(x: 11, y: 38, width: 16, height: 2.6), 1.3, mint)
             poly([(15, 15), (28, 20.6), (22, 22.4), (19, 28)], mint)
         }
-        text("ScreenPilot", 114, 61, 27, .semibold, mint, kern: -0.35)
+        text(chinese ? "屏幕管家" : "ScreenPilot", 114, 61, 27, .semibold, mint, kern: -0.35)
     }
 
     func captions(_ scene: Int, _ t: Double) {
-        let labels = [
-            ("Live brightness", "逐屏调节亮度，拖动即见变化"),
-            ("Switch inputs", "在 Mac 与 Windows 之间切换"),
-            ("Laptop only", "只用内置屏，专注眼前的工作"),
-            ("Restore screens", "一个快捷键，恢复多屏布局")
+        let labels = chinese ? [
+            ("逐屏调光", "拖动滑块，亮度实时变化"),
+            ("切换主机", "在 Mac 与 Windows 之间切换"),
+            ("仅用内置屏", "暂停外屏输出，保留内置屏"),
+            ("恢复多屏布局", "按下快捷键，重新连接屏幕")
+        ] : [
+            ("Live brightness", "Drag to dim a single display."),
+            ("Switch inputs", "Move between Mac and Windows."),
+            ("Laptop only", "Pause external displays."),
+            ("Restore screens", "One shortcut brings them back.")
         ]
         let fade = ramp(t, 72, 87)
         for i in 0...1 {
@@ -128,8 +134,8 @@ struct Artwork {
             let (title, sub) = labels[(scene + i) % 4]
             let shift = (Double(i) - fade) * 42
             layer(a) {
-                text(title, 51, 141 + shift, 54, .bold, white, kern: -1.6)
-                text(sub, 53, 205 + shift, 26, .medium, 0xb6d4d6, kern: 0.2)
+                text(title, 51, 141 + shift, 54, .bold, white, kern: chinese ? 0 : -1.6)
+                text(sub, 53, 205 + shift, chinese ? 26 : 25, .medium, 0xb6d4d6, kern: 0.1)
             }
         }
         let travel = (Double(scene) + t / Double(chapter)) / 4
@@ -328,7 +334,7 @@ struct Artwork {
             g.translateBy(x: 1241, y: 222)
             glass(Rect(x: -77, y: -20, width: 154, height: 40))
             circle(-53, 0, 5, mint)
-            text("Laptop only", 9, -0.5, 17, .semibold, white, center: true)
+            text(chinese ? "仅用内置屏" : "Laptop only", 9, -0.5, 17, .semibold, white, center: true)
         }
         layer(opacity(3)) {
             g.translateBy(x: main.midX, y: main.midY)
@@ -382,7 +388,7 @@ func frame(_ i: Int) -> CGImage {
     return out.makeImage()!
 }
 
-let arguments = CommandLine.arguments.filter { $0 != "--palette" }
+let arguments = CommandLine.arguments.filter { $0 != "--palette" && $0 != "--zh" }
 precondition(arguments.count >= 2, "render-screen-tour OUTPUT_DIRECTORY [FRAME ...]")
 let folder = URL(fileURLWithPath: arguments[1], isDirectory: true)
 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

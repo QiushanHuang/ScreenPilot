@@ -61,14 +61,19 @@ extension DisplayStore {
         guard percent.isFinite, (0...100).contains(percent), abs(percent - display.brightness) > 0.0001,
             canAdjust(.brightness, on: display)
         else { return }
+        rememberBrightnessEdit(display)
         applyBrightness(percent, to: display, immediate: true, live: true)
     }
 
-    func setBrightness(_ percent: Double, for display: DisplayModel, immediate: Bool = false, live: Bool = false) {
+    func setBrightness(
+        _ percent: Double, for display: DisplayModel, immediate: Bool = false, live: Bool = false,
+        restoringSleep: Bool = false
+    ) {
         guard percent.isFinite, (0...100).contains(percent), display.tuning.brightness.enabled,
             !display.isDisconnected, !display.probing, !display.commandBusy,
             displays.contains(where: { $0 === display })
         else { return }
+        if !restoringSleep { rememberBrightnessEdit(display) }
         applyBrightness(percent, to: display, immediate: immediate, live: live)
     }
 
@@ -96,7 +101,9 @@ extension DisplayStore {
             let raw = calibration.raw(percent: levels.hardware, deviceMaximum: maximum)
         else {
             guard ControlPolicy.canWrite(d.key, among: liveKeys) else { return }
-            d.error = "\(channel.label)校准范围无效，请检查显示器设置"
+            d.issueText = InterfaceMessage(
+                "Invalid calibration for \(channel.label). Check the display settings.",
+                "\(channel.label)校准范围无效，请检查显示器设置")
             return
         }
         // Reuse the calibrated target for jitter filtering and the command.
@@ -171,7 +178,8 @@ extension DisplayStore {
                         guard options.liveBrightness, response.maximum == maximum, response.native == native,
                             native || response.code == code
                         else {
-                            throw HardwareFailure(message: "背光通道或量程已变化，请重新检测")
+                            throw HardwareFailure(
+                                "The backlight channel or range changed. Detect the display again.", "背光通道或量程已变化，请重新检测")
                         }
                         guard !Task.isCancelled, self.generation == epoch else { return }
                         d.brightnessAwaitingReadback = true
@@ -187,7 +195,10 @@ extension DisplayStore {
                         result.code == nil || result.code == code,
                         result.native == nil || result.native == native,
                         let actual = d.validatedReading(channel, raw: current, maximum: maximum, code: code)
-                    else { throw HardwareFailure(message: "\(channel.label)未能读回，请重新检测") }
+                    else {
+                        throw HardwareFailure(
+                            "Couldn’t verify \(channel.label). Detect the display again.", "\(channel.label)未能读回，请重新检测")
+                    }
                     reading = actual
                     d.readings[channel] = reading
                     if channel == .brightness {
@@ -201,7 +212,9 @@ extension DisplayStore {
                         ? (actual.maximum == response.maximum && abs(actual.raw - raw) <= (native ? 10 : 0))
                         : result.verified == true
                     guard verified else {
-                        throw HardwareFailure(message: "\(channel.label)回读与目标不符，已显示实际值")
+                        throw HardwareFailure(
+                            "The display reported a different \(channel.label) value. Showing the reported value.",
+                            "\(channel.label)回读与目标不符，已显示实际值")
                     }
                 }
                 if channel == .brightness {
@@ -209,7 +222,7 @@ extension DisplayStore {
                         d.shade.dimPercent = software
                         self.updateOverlay(d)
                     }
-                    d.note = native ? "原生背光 · 已验证" : "DDC 背光 · 已验证"
+                    d.probeDiagnostics.note = native ? .nativeVerified : .ddcVerified
                 } else if channel == .volume {
                     d.mutedLevel = reading.raw == 0 ? rememberVolume : nil
                 }
@@ -218,7 +231,7 @@ extension DisplayStore {
                 guard !Task.isCancelled, epoch == self.generation, !self.adjustments.hasNext(d.key, channel) else {
                     return
                 }
-                d.error = error.localizedDescription
+                d.issueText = InterfaceMessage(error: error)
             }
         }
     }
@@ -245,7 +258,8 @@ extension DisplayStore {
             startPermit: adjustments.permitStart(display.key, channel))
         guard current() else { return nil }
         guard result.native == native, native || result.code == options.brightnessCodes.first else {
-            throw HardwareFailure(message: "背光回读与目标通道不一致，请重新检测")
+            throw HardwareFailure(
+                "Backlight came from a different channel. Detect the display again.", "背光回读与目标通道不一致，请重新检测")
         }
         return result
     }
@@ -272,11 +286,11 @@ extension DisplayStore {
                     guard !Task.isCancelled, epoch == self.generation else { return }
                     if let value = reply.current, [1, 2].contains(value) { d.hardwareMute = value == 1 }
                     guard reply.verified == true && reply.current == target else {
-                        throw HardwareFailure(message: "静音状态未确认，请重新检测")
+                        throw HardwareFailure("Couldn’t verify mute. Detect the display again.", "静音状态未确认，请重新检测")
                     }
                     d.mutedLevel = nil
                 } catch {
-                    if !Task.isCancelled && epoch == self.generation { d.error = error.localizedDescription }
+                    if !Task.isCancelled && epoch == self.generation { d.issueText = InterfaceMessage(error: error) }
                 }
             }
             return true
@@ -286,14 +300,16 @@ extension DisplayStore {
         guard let volume = d.calibration(.volume, code: reading.code),
             volume.raw(percent: 0, deviceMaximum: reading.maximum) == 0
         else {
-            d.error = "当前音量校准不能安全归零，请使用显示器的静音指令"
+            d.issueText = InterfaceMessage(
+                "This calibration can’t safely set volume to zero. Use the display’s mute command.",
+                "当前音量校准不能安全归零，请使用显示器的静音指令")
             return false
         }
         if let saved = d.mutedLevel {
             schedule(.volume, percent: saved, on: d, immediate: true)
         } else {
             guard reading.raw > 0 else {
-                d.error = "音量已为零，可拖动滑块调高"
+                d.issueText = InterfaceMessage("Volume is already zero. Drag the slider to raise it.", "音量已为零，可拖动滑块调高")
                 return false
             }
             schedule(.volume, percent: 0, on: d, immediate: true, rememberVolume: reading.percent)

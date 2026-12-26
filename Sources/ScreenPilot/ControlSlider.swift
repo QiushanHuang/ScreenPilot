@@ -46,7 +46,7 @@ struct ControlSlider: View {
         enabled =
             (tracking?.generation == nil || tracking?.generation == store.generation) && !targets.isEmpty
             && targets.allSatisfy { store.canAdjust(channel, on: $0) }
-        title = targets.count == 1 ? targets[0].title : "\(targets.count) 块屏幕"
+        title = targets.count == 1 ? targets[0].title : L("\(targets.count) displays", "\(targets.count) 块屏幕")
         muted = channel == .volume && !targets.isEmpty && targets.allSatisfy { $0.isMuted }
         mutePending = channel == .volume && targets.contains { $0.pendingValues[.volume] != nil }
         modes = targets.map(\.mode)
@@ -69,7 +69,9 @@ struct ControlSlider: View {
         }
     }
     private var name: String {
-        if channel == .brightness && targets.count == 1 && targets[0].mode == .software { return "软件亮度" }
+        if channel == .brightness && targets.count == 1 && targets[0].mode == .software {
+            return L("Software Dimming", "软件亮度")
+        }
         return channel.label
     }
 
@@ -84,8 +86,12 @@ struct ControlSlider: View {
                     Image(systemName: audioIcon).frame(width: 24, height: 22).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help(muted ? "恢复声音" : targets.count == 1 ? targets[0].volumeLabel : "静音所选显示器")
-                .accessibilityLabel((muted ? "恢复声音，" : "静音，") + title)
+                .help(
+                    muted
+                        ? L("Unmute", "恢复声音")
+                        : targets.count == 1 ? targets[0].volumeLabel : L("Mute selected displays", "静音所选显示器")
+                )
+                .accessibilityLabel((muted ? L("Unmute ", "恢复声音，") : L("Mute ", "静音，")) + title)
                 .disabled(!enabled || mutePending)
             } else {
                 Image(systemName: channel == .brightness && !compact ? "sun.min" : channel.symbol)
@@ -95,10 +101,15 @@ struct ControlSlider: View {
                 value: Binding(get: { max(floor, draft ?? value) }, set: valueChanged),
                 in: floor...100, onEditingChanged: editing
             )
-            .accessibilityLabel("\(title)的\(name)")
+            .accessibilityLabel(L("\(name) on \(title)", "\(title)的\(name)"))
             .accessibilityValue(number)
             .accessibilityIdentifier("display.\(targets.count == 1 ? targets[0].number : 0).\(channel.rawValue)")
-            .help(targets.count > 1 ? "当前为各屏平均值，拖动后统一设置\(name)" : "\(title) · \(name)")
+            .help(
+                targets.count > 1
+                    ? L(
+                        "Shows the average. Drag to set the same level for all eligible displays.",
+                        "当前为各屏平均值，拖动后统一设置\(name)") : "\(title) · \(name)"
+            )
             .disabled(!enabled)
             .background {
                 if showTicks {
@@ -212,6 +223,41 @@ struct SliderTicks: Shape {
     let displays: [DisplayModel]
     let generation: UUID?
     private var observers: [AnyCancellable] = []
+    private var lastOpening: [VisibleState] = []
+    private var changedWhileOpen = false
+
+    // Compare just the inputs used by the cards at the next opening. No
+    // polling or updates while hidden, and no snapshots on each drag sample.
+    private struct VisibleState: Equatable {
+        let title: String
+        let number: Int
+        let mode: BrightnessMode
+        let method: String
+        let levels: [Double]
+        let available: [Bool]
+        let muted, pendingMute, busy, probing: Bool
+        let volumeLabel: String
+        let error: String?
+        let ticks, percent: Bool
+        @MainActor init(_ d: DisplayModel, _ store: DisplayStore) {
+            title = d.title
+            number = d.number
+            mode = d.mode
+            method = d.menuMethod
+            levels = ControlChannel.allCases.map { d.percentage($0) }
+            available = ControlChannel.allCases.map { channel in
+                store.controls.visible(channel, apple: d.appleControl) && store.canAdjust(channel, on: d)
+            }
+            muted = d.isMuted
+            pendingMute = d.pendingValues[.volume] != nil
+            busy = d.busy
+            probing = d.probing
+            volumeLabel = d.volumeLabel
+            error = d.error
+            ticks = store.controls.showTicks
+            percent = store.controls.showPercent
+        }
+    }
     var isTracking = false
     var isObserving: Bool { !observers.isEmpty }
     init(_ displays: [DisplayModel], store: DisplayStore? = nil) {
@@ -221,10 +267,17 @@ struct SliderTicks: Shape {
     }
     func observe(_ store: DisplayStore?) {
         guard observers.isEmpty else { return }
-        let redraw: (()) -> Void = { [weak self] _ in self?.objectWillChange.send() }
+        let current = store.map { source in displays.map { VisibleState($0, source) } } ?? []
+        let refresh = changedWhileOpen || current != lastOpening
+        lastOpening = current
+        changedWhileOpen = false
+        let redraw: (()) -> Void = { [weak self] _ in
+            self?.changedWhileOpen = true
+            self?.objectWillChange.send()
+        }
         if let store { observers.append(store.objectWillChange.sink(receiveValue: redraw)) }
         for display in displays { observers.append(display.objectWillChange.sink(receiveValue: redraw)) }
-        objectWillChange.send()
+        if refresh { objectWillChange.send() }
     }
     func suspend() { observers.removeAll(keepingCapacity: true) }
 }
@@ -244,11 +297,11 @@ struct MenuSliders: View {
                         .foregroundStyle(AppPalette.accent)
                         .frame(minWidth: 19, minHeight: 18)
                         .background(AppPalette.selected, in: RoundedRectangle(cornerRadius: 5))
-                        .accessibilityLabel("屏幕 \(d.number)")
+                        .accessibilityLabel(L("Display \(d.number)", "屏幕 \(d.number)"))
                 } else {
                     Image(systemName: "display.2").foregroundStyle(AppPalette.accent).accessibilityHidden(true)
                 }
-                Text(ds.count > 1 ? "全部显示器" : ds.first?.title ?? "显示器")
+                Text(ds.count > 1 ? L("All Displays", "全部显示器") : ds.first?.title ?? L("Display", "显示器"))
                     .font(.system(size: 13, weight: .semibold)).lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 2)
                 if ds.contains(where: { $0.error != nil }) {
@@ -258,7 +311,7 @@ struct MenuSliders: View {
                 }
                 if ds.contains(where: { $0.busy || $0.probing }) { ProgressView().controlSize(.mini) }
                 if ds.count > 1 {
-                    Text("\(ds.count) 块").font(.caption).foregroundStyle(.secondary)
+                    Text(L("\(ds.count) displays", "\(ds.count) 块")).font(.caption).foregroundStyle(.secondary)
                 } else if let d = ds.first, channels.contains(.brightness) {
                     Text(d.menuMethod).help(d.brightnessHelp)
                         .font(.caption).foregroundStyle(AppPalette.secondary)

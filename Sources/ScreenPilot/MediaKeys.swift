@@ -1,3 +1,4 @@
+import DisplayCore
 import AppKit
 @preconcurrency import ApplicationServices
 import Carbon
@@ -33,7 +34,7 @@ struct MediaShortcut: Codable, Hashable, Sendable {
     private static let special: [Int: String] = [
         kVK_LeftArrow: "←", kVK_RightArrow: "→", kVK_DownArrow: "↓", kVK_UpArrow: "↑",
         kVK_Home: "↖", kVK_End: "↘", kVK_PageUp: "⇞", kVK_PageDown: "⇟",
-        kVK_Space: "空格", kVK_ANSI_KeypadPlus: "＋", kVK_ANSI_KeypadMinus: "−",
+        kVK_ANSI_KeypadPlus: "＋", kVK_ANSI_KeypadMinus: "−",
         kVK_ANSI_KeypadMultiply: "×", kVK_ANSI_KeypadDivide: "÷",
     ]
     private static let ansi: [Int: String] = {
@@ -48,6 +49,7 @@ struct MediaShortcut: Codable, Hashable, Sendable {
     }()
     private var keyName: String? {
         let code = Int(keyCode)
+        if code == kVK_Space { return L("Space", "空格") }
         if let i = Self.functionKeys.firstIndex(of: code) { return "F\(i + 1)" }
         return Self.special[code] ?? Self.ansi[code]
     }
@@ -65,7 +67,7 @@ struct MediaShortcut: Codable, Hashable, Sendable {
 
     var title: String {
         let symbols: [(NSEvent.ModifierFlags, String)] = [(.control, "⌃"), (.option, "⌥"), (.shift, "⇧"), (.command, "⌘")]
-        return symbols.compactMap { modifiers.contains($0.0) ? $0.1 : nil }.joined() + (keyName ?? "未识别")
+        return symbols.compactMap { modifiers.contains($0.0) ? $0.1 : nil }.joined() + (keyName ?? L("Unknown", "未识别"))
     }
 
     fileprivate var carbonModifiers: UInt32 {
@@ -145,7 +147,8 @@ final class MediaKeys: ObservableObject {
     var onKey: ((MediaKey, NSEvent.ModifierFlags) -> Bool)?
     var onShortcut: ((MediaKey) -> Bool)?
     @Published private(set) var authorized = false
-    @Published private(set) var issue: String?
+    @Published private var issueText: InterfaceMessage?
+    var issue: String? { issueText?.text }
     @Published private(set) var active = false
 
     private let hooks = KeyHooks()
@@ -154,8 +157,8 @@ final class MediaKeys: ObservableObject {
     private var alternate = false
     private var shortcuts: [MediaKey: MediaShortcut] = [:]
     private var presses = MediaPresses()
-    private var customIssue: String?
-    private var tapIssue: String?
+    private var customIssue: InterfaceMessage?
+    private var tapIssue: InterfaceMessage?
     private var pausedBySystem = false
     private var heldShortcut: UInt32?
     private var repeatTask: Task<Void, Never>?
@@ -203,7 +206,7 @@ final class MediaKeys: ObservableObject {
         } else if !pausedBySystem && (hooks.tap == nil || !hooks.isEnabled) {
             presses = MediaPresses()
             tapIssue = hooks.installNative(alternate: alternate)
-                ? nil : "系统未开启媒体键控制，请检查辅助功能授权后重试"
+                ? nil : InterfaceMessage("Media keys are inactive. Check Accessibility permission and try again.", "系统未开启媒体键控制，请检查辅助功能授权后重试")
         }
         publishState()
     }
@@ -224,9 +227,10 @@ final class MediaKeys: ObservableObject {
     }
 
     private func publishState() {
-        let message = [tapIssue, customIssue].compactMap { $0 }.joined(separator: "。")
-        let next: String? = message.isEmpty ? nil : message
-        if issue != next { issue = next }
+        let issues = [tapIssue, customIssue].compactMap { $0 }
+        let next = issues.isEmpty ? nil : InterfaceMessage(issues.map(\.english).joined(separator: " "),
+                                                         issues.map(\.chinese).joined(separator: "。"))
+        if issueText != next { issueText = next }
         let running = hooks.isEnabled || !hooks.commands.isEmpty
         if active != running { active = running }
     }
@@ -239,7 +243,7 @@ final class MediaKeys: ObservableObject {
             } else {
                 pausedBySystem = type == .tapDisabledByUserInput
                 hooks.stopNative()
-                tapIssue = "系统已暂停媒体键控制，请检查授权后重新启用"
+                tapIssue = InterfaceMessage("macOS paused media key control. Check permission before enabling it again.", "系统已暂停媒体键控制，请检查授权后重新启用")
             }
             publishState()
             return false
@@ -359,7 +363,7 @@ final class MediaKeys: ObservableObject {
         tap = nil
     }
 
-    func installShortcuts(_ shortcuts: [MediaKey: MediaShortcut], alternate: Bool) -> String? {
+    func installShortcuts(_ shortcuts: [MediaKey: MediaShortcut], alternate: Bool) -> InterfaceMessage? {
         stopShortcuts()
         guard !shortcuts.isEmpty else { return nil }
         var events = [kEventHotKeyPressed, kEventHotKeyReleased].map {
@@ -379,7 +383,7 @@ final class MediaKeys: ObservableObject {
             }
             return handled ? noErr : OSStatus(eventNotHandledErr)
         }, events.count, &events, ref, &carbon)
-        guard status == noErr else { return "无法注册快捷键，请重试" }
+        guard status == noErr else { return InterfaceMessage("Couldn’t register the shortcut. Try again.", "无法注册快捷键，请重试") }
 
         var failed: [String] = []
         for action in MediaKey.allCases {
@@ -398,7 +402,8 @@ final class MediaKeys: ObservableObject {
             commands[hotID.id] = action
         }
         if commands.isEmpty { stopShortcuts() }
-        return failed.isEmpty ? nil : "快捷键无效或已占用，请更换 " + failed.joined(separator: "、")
+        return failed.isEmpty ? nil : InterfaceMessage("Choose a different shortcut for " + failed.joined(separator: ", "),
+                                                       "快捷键无效或已占用，请更换 " + failed.joined(separator: "、"))
     }
 
     private func stopShortcuts() {

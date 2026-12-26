@@ -18,9 +18,9 @@ using Microsoft.Win32;
 [assembly: AssemblyCompany("QiushanHuang")]
 [assembly: AssemblyProduct("ScreenPilot")]
 [assembly: AssemblyTitle("屏幕管家 · ScreenPilot")]
-[assembly: AssemblyDescription("显示器输入切换与 USB 局域网联动 · QiushanHuang")]
-[assembly: AssemblyVersion("1.10.0.0")]
-[assembly: AssemblyFileVersion("1.10.0.0")]
+[assembly: AssemblyDescription("Display input and USB switching · 显示器输入切换与 USB 联动 · QiushanHuang")]
+[assembly: AssemblyVersion("1.11.0.0")]
+[assembly: AssemblyFileVersion("1.11.0.0")]
 
 public static partial class ScreenPilotBridge {
     const int Port=43871;
@@ -120,7 +120,7 @@ public static partial class ScreenPilotBridge {
             var physical=new Physical[count]; if(!GetPhysicalMonitorsFromHMONITOR(monitor,count,physical)) return true;
             list.Add(new Screen { Physical=physical[0],ID=device.ID,Device=info.Device,Rect=rect }); return true;
         };
-        if(!EnumDisplayMonitors(IntPtr.Zero,IntPtr.Zero,cb,IntPtr.Zero)) { Close(list); throw new Exception("Monitor enumeration failed"); }
+        if(!EnumDisplayMonitors(IntPtr.Zero,IntPtr.Zero,cb,IntPtr.Zero)) { Close(list); throw new UserMessage(Words.EnumerationError); }
         GC.KeepAlive(cb); return list;
     }
     static void Close(List<Screen> list) { foreach(var s in list) DestroyPhysicalMonitor(s.Physical.Handle); }
@@ -135,25 +135,25 @@ public static partial class ScreenPilotBridge {
         if(data.ContainsKey("keyboard")) s.KeyboardID=Encoding.UTF8.GetString(Convert.FromBase64String(data["keyboard"]));
         if(data.ContainsKey("mouse")) s.MouseID=Encoding.UTF8.GetString(Convert.FromBase64String(data["mouse"]));
         if(data.ContainsKey("trigger")) s.TriggerMode=data["trigger"];
-        if(requireKey && (s.Key.Length!=32 || (s.NetworkEnabled&&(!PrivateIP(s.ListenIP)||!PrivateIP(s.MacIP))))) throw new Exception("Invalid settings; run --setup"); return s;
+        if(requireKey && (s.Key.Length!=32 || (s.NetworkEnabled&&(!PrivateIP(s.ListenIP)||!PrivateIP(s.MacIP))))) throw new UserMessage(Words.InvalidSettings); return s;
     }
-    static int Choose(string prompt,int count) { Console.Write(prompt); int n; if(!int.TryParse(Console.ReadLine(),out n)||n<1||n>count) throw new Exception("Cancelled; nothing changed"); return n-1; }
+    static int Choose(string prompt,int count) { Console.Write(prompt); int n; if(!int.TryParse(Console.ReadLine(),out n)||n<1||n>count) throw new UserMessage(Words.Cancelled); return n-1; }
     static Settings Setup() {
         var ips=new List<string>();
         foreach(var ni in NetworkInterface.GetAllNetworkInterfaces()) if(ni.OperationalStatus==OperationalStatus.Up)
             foreach(var u in ni.GetIPProperties().UnicastAddresses) if(u.Address.AddressFamily==AddressFamily.InterNetwork && PrivateIP(u.Address.ToString()) && !ips.Contains(u.Address.ToString())) ips.Add(u.Address.ToString());
-        if(ips.Count==0) throw new Exception("No private IPv4 address available");
-        for(int i=0;i<ips.Count;i++) Console.WriteLine("{0}. Listen on {1}",i+1,ips[i]);
-        string ip=ips[Choose("Choose Windows LAN address: ",ips.Count)];
-        Console.Write("Paired Mac LAN IPv4: "); string mac=Console.ReadLine();
-        if(!PrivateIP(mac)) throw new Exception("Invalid Mac LAN IPv4");
+        if(ips.Count==0) throw new UserMessage(Words.PrivateAddress);
+        for(int i=0;i<ips.Count;i++) Console.WriteLine(Words.Listen,i+1,ips[i]);
+        string ip=ips[Choose(Words.ChooseAddress,ips.Count)];
+        Console.Write(Words.MacPrompt); string mac=Console.ReadLine();
+        if(!PrivateIP(mac)) throw new UserMessage(Words.InvalidMac);
         var screens=Screens(); Settings s;
         try {
-            for(int i=0;i<screens.Count;i++) Console.WriteLine("{0}. {1} ({2}), desktop ({3},{4})",i+1,screens[i].Physical.Description,screens[i].Device,screens[i].Rect.Left,screens[i].Rect.Top);
-            if(screens.Count==0) throw new Exception("No unambiguous physical monitors found");
-            var selected=screens[Choose("Choose the shared monitor wired to Mac HDMI 1 / Windows HDMI 2: ",screens.Count)];
+            for(int i=0;i<screens.Count;i++) Console.WriteLine(Words.DesktopPosition,i+1,screens[i].Physical.Description,screens[i].Device,screens[i].Rect.Left,screens[i].Rect.Top);
+            if(screens.Count==0) throw new UserMessage(Words.NoDisplay);
+            var selected=screens[Choose(Words.PickDisplay,screens.Count)];
             int matches=0; foreach(var item in screens) if(item.ID==selected.ID && item.Physical.Description==selected.Physical.Description) matches++;
-            if(matches!=1) throw new Exception("Monitor identity is ambiguous; no configuration saved");
+            if(matches!=1) throw new UserMessage(Words.AmbiguousDisplay);
             var key=new byte[32]; using(var rng=RandomNumberGenerator.Create()) rng.GetBytes(key);
             s=new Settings { ListenIP=ip,MacIP=mac,DeviceID=selected.ID,Description=selected.Physical.Description,Key=key,NetworkEnabled=true };
         } finally { Close(screens); }
@@ -161,9 +161,9 @@ public static partial class ScreenPilotBridge {
         return s;
     }
     static void Pairing(Settings s) {
-        Console.WriteLine("Paste this pairing code into ScreenPilot on your Mac. Treat it as a private key:");
+        Console.WriteLine(Words.PairWarning);
         Console.WriteLine("SP1|"+s.ListenIP+"|"+Port+"|"+Convert.ToBase64String(s.Key));
-        Console.WriteLine("Accepts only paired Mac "+s.MacIP+". No network key is sent in plaintext.");
+        Console.WriteLine(Words.PairPeer.With(s.MacIP));
     }
     static int SwitchOnce(Settings settings,int value) {
         if(value!=17 && value!=18) return 2;
@@ -171,14 +171,14 @@ public static partial class ScreenPilotBridge {
         try {
             Screen selected=null; int matches=0;
             foreach(var s in screens) if(s.ID==settings.DeviceID && s.Physical.Description==settings.Description) { selected=s; matches++; }
-            if(matches!=1) { Console.Error.WriteLine("Configured monitor missing or ambiguous"); return 3; }
-            if(!SetVCPFeature(selected.Physical.Handle,0x60,(uint)value)) { Console.Error.WriteLine("DDC write failed: "+Marshal.GetLastWin32Error()); return 4; }
-            Console.WriteLine("Command sent; physical result not verified"); return 0;
+            if(matches!=1) { Console.Error.WriteLine(Words.CannotIdentify); return 3; }
+            if(!SetVCPFeature(selected.Physical.Handle,0x60,(uint)value)) { Console.Error.WriteLine(Words.DdcWrite.With(Marshal.GetLastWin32Error())); return 4; }
+            Console.WriteLine(Words.CheckResult); return 0;
         } finally { Close(screens); }
     }
-    static bool ExecuteWorker(int value,string source,out string message) {
+    static bool ExecuteWorker(int value,string source,out Phrase message) {
         if(!switches.Begin(switchClock.ElapsedMilliseconds)) {
-            message="正在切换或等待冷却，请稍后再试。";
+            message=Words.BusyError;
             Log("switch_rejected",source);return false;
         }
         try {
@@ -187,13 +187,13 @@ public static partial class ScreenPilotBridge {
             var start=new ProcessStartInfo(Assembly.GetExecutingAssembly().Location,"--switch-once "+value);
             start.UseShellExecute=false;start.CreateNoWindow=true;start.RedirectStandardOutput=true;start.RedirectStandardError=true;
             using(var p=Process.Start(start)) {
-                if(!p.WaitForExit(5000)) { try { p.Kill(); } catch {} message="显示器控制超时，结果未确认。";Log("switch_timeout","worker="+p.Id);return false; }
+                if(!p.WaitForExit(5000)) { try { p.Kill(); } catch {} message=Words.Timeout;Log("switch_timeout","worker="+p.Id);return false; }
                 bool ok=p.ExitCode==0;
-                message=ok?"命令已发送，结果需观察。":p.ExitCode==3?"未能唯一识别共享显示器，请检查连接。"
-                    :p.ExitCode==4?"DDC/CI 命令发送失败，请检查连接或用显示器按键切回。":"本机命令失败，请导出诊断。";
+                message=ok?Words.CheckResult:p.ExitCode==3?Words.CannotIdentify
+                    :p.ExitCode==4?Words.DdcError:Words.LocalFailure;
                 Log("switch_end","source="+source+" input="+value+" worker="+p.Id+" exit="+p.ExitCode+" detail="+p.StandardError.ReadToEnd());return ok;
             }
-        } catch(Exception e) { message=e.Message;Log("switch_exception",e.GetType().Name);return false; }
+        } catch(Exception e) { message=Words.LocalFailure;Log("switch_exception",e.GetType().Name);return false; }
         finally {
             switches.Finish(switchClock.ElapsedMilliseconds);
             NotifyPanel();
@@ -207,13 +207,13 @@ public static partial class ScreenPilotBridge {
         Log(enabled?"startup_enabled":"startup_disabled","registry_only; no display command");
     }
     static void StartOptionalNetwork(Settings settings) {
-        if(ForceLocalOnly || !settings.NetworkEnabled) { NetworkStatus="网络服务关闭";return; }
+        if(ForceLocalOnly || !settings.NetworkEnabled) { NetworkStatus=Words.NetworkOff;return; }
         var thread=new Thread(delegate() {
             try {
                 if(settings.Key.Length!=32) settings.Key=ProtectedData.Unprotect(Convert.FromBase64String(settings.ProtectedKey),null,DataProtectionScope.CurrentUser);
-                if(settings.Key.Length!=32 || !PrivateIP(settings.ListenIP) || !PrivateIP(settings.MacIP)) throw new Exception("Network configuration unavailable");
+                if(settings.Key.Length!=32 || !PrivateIP(settings.ListenIP) || !PrivateIP(settings.MacIP)) throw new UserMessage(Words.NetworkUnavailable);
                 ServeOnPairedAdapter(settings);
-            } catch(Exception e) { NetworkStatus="网络服务不可用";Log("network_unavailable",e.GetType().Name); }
+            } catch(Exception e) { NetworkStatus=Words.NetworkUnavailable;Log("network_unavailable",e.GetType().Name); }
         });thread.IsBackground=true;thread.Start();
     }
     // One pending accept, even across address notifications and safety checks.
@@ -291,10 +291,10 @@ public static partial class ScreenPilotBridge {
                     }
                     string current=chosen==null?null:chosen.Address.ToString();
                     if(listener!=null && current!=ActiveListenIP) { activity.Stop(listener);listener=null;ActiveListenIP=null; }
-                    if(current==null) { NetworkStatus="等待配对网卡上线";activity.WaitForAdapter();continue; }
+                    if(current==null) { NetworkStatus=Words.NetworkWaiting;activity.WaitForAdapter();continue; }
                     if(listener==null) {
                         listener=new TcpListener(chosen.Address,Port);listener.Start(4);
-                        ActiveListenIP=current;NetworkStatus="网络服务："+current+":"+Port;Log("server_started",current);
+                        ActiveListenIP=current;NetworkStatus=Words.NetworkAddress.With(current,Port);Log("server_started",current);
                     }
                     using(var client=activity.Next(listener)) {
                         if(client==null) continue;
@@ -303,7 +303,7 @@ public static partial class ScreenPilotBridge {
                     }
                 } catch(Exception e) {
                     activity.Stop(listener);listener=null;ActiveListenIP=null;
-                    NetworkStatus="等待局域网恢复";Log("listener_retry",e.GetType().Name);Thread.Sleep(5000);
+                    NetworkStatus=Words.NetworkRetry;Log("listener_retry",e.GetType().Name);Thread.Sleep(5000);
                 }
             }
         } finally { activity.Stop(listener);ActiveListenIP=null; }
@@ -365,7 +365,7 @@ public static partial class ScreenPilotBridge {
                 return;
             }
             if(path=="/health") { Reply(stream,settings,nonce,200,"{\"ok\":true,\"ready\":true,\"machine\":\""+machine+"\"}"); return; }
-            string message;
+            Phrase message;
             bool sent=ExecuteWorker(17,"network",out message); Reply(stream,settings,nonce,sent?200:502,sent?"{\"ok\":true,\"sent\":true}":"{\"ok\":false,\"error\":\"monitor_command_failed\"}");
         }
     }
@@ -392,23 +392,24 @@ public static partial class ScreenPilotBridge {
         if(pairing.ListenIP!="192.168.1.4" || pairing.Key!=key || pairing.ProtectedKey!="existing")
             throw new Exception("An adapter change lost the pairing key");
         TestArrivalRules();
-        Console.WriteLine("Protocol + offline USB self-tests passed. No monitor commands sent.");
+        Console.WriteLine(Words.SelfTest);
     }
     [STAThread]
     public static int Main(string[] args) {
         try {
             string mode=args.Length==0?"":args[0];
+            if(mode!="--self-test") AppLanguage.Load(ConfigDir);
             if(mode=="--self-test") { SelfTest(); return 0; }
             if(mode=="--switch-once") { int value=args.Length>1?int.Parse(args[1]):17;return SwitchOnce(Load(false),value); }
             if(mode=="--pairing") { Pairing(Load()); return 0; }
             if(mode=="--enable-startup" || mode=="--disable-startup") {
                 SetStartup(mode=="--enable-startup");
-                Console.WriteLine("Current-user startup setting updated."); return 0;
+                Console.WriteLine(Words.StartupChanged); return 0;
             }
-            if(mode!="" && mode!="--setup" && mode!="--serve" && mode!="--gui" && mode!="--local") throw new Exception("Unknown option");
+            if(mode!="" && mode!="--setup" && mode!="--serve" && mode!="--gui" && mode!="--local") throw new UserMessage(Words.UnknownOption);
             bool created;
             using(var mutex=new Mutex(true,@"Local\ScreenPilotBridge",out created)) {
-                if(!created) throw new Exception("Bridge already running. 请从系统托盘打开已有窗口，或退出旧程序后再更新。");
+                if(!created) throw new UserMessage(Words.AlreadyRunning);
                 System.Windows.Forms.Application.EnableVisualStyles();
                 Settings settings=File.Exists(ConfigFile)?Load(false):SetupLocal();
                 if(settings==null) return 0;
@@ -420,9 +421,10 @@ public static partial class ScreenPilotBridge {
                 return 0;
             }
         } catch(Exception e) {
-            Console.Error.WriteLine(e.Message);Log("program_error",e.GetType().Name+" "+e.Message);
+            string detail=e is UserMessage?e.Message:Words.StartFailure.With(e.GetType().Name).ToString();
+            Console.Error.WriteLine(detail);Log("program_error",e.GetType().Name+" "+e.Message);
             string mode=args.Length==0?"":args[0];
-            if(mode=="" || mode=="--gui" || mode=="--serve" || mode=="--local" || mode=="--setup") System.Windows.Forms.MessageBox.Show(e.Message,"ScreenPilot",System.Windows.Forms.MessageBoxButtons.OK,System.Windows.Forms.MessageBoxIcon.Warning);
+            if(mode=="" || mode=="--gui" || mode=="--serve" || mode=="--local" || mode=="--setup") System.Windows.Forms.MessageBox.Show(detail,Words.App,System.Windows.Forms.MessageBoxButtons.OK,System.Windows.Forms.MessageBoxIcon.Warning);
             return 1;
         }
     }

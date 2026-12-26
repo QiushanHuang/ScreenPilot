@@ -12,6 +12,14 @@ import SwiftUI
     }
 
     private var cards: [Card] = []
+    // Only fixed, app-owned symbol names reach this cache.
+    private var symbols: [String: NSImage] = [:]
+    func symbol(_ name: String) -> NSImage? {
+        if let image = symbols[name] { return image }
+        let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)
+        symbols[name] = image
+        return image
+    }
     private var expiry: Task<Void, Never>?
     private let lifetime: Duration
     private weak var menu: NSMenu?
@@ -51,7 +59,8 @@ import SwiftUI
                 host.frame.size = NSSize(width: 312, height: height)
                 card = Card(group: group, channels: channels, view: host)
             }
-            let item = NSMenuItem(title: ds.count > 1 ? "全部显示器" : ds[0].title, action: nil, keyEquivalent: "")
+            let item = NSMenuItem(
+                title: ds.count > 1 ? L("All Displays", "全部显示器") : ds[0].title, action: nil, keyEquivalent: "")
             item.view = card.view
             menu.addItem(item)
             cards.append(card)

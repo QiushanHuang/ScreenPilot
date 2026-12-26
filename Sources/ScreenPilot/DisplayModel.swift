@@ -63,10 +63,17 @@ import SwiftUI
     var busy: Bool { commandBusy || writingBrightness || !pendingValues.isEmpty || mutePending }
     @Published var blackoutDeadline: Date?
     var preview: Bool { blackoutDeadline != nil }
-    @Published var actionNote: String?
-    @Published var note = "正在检测控制能力…"
-    @Published var error: String?
-    @Published var probeDetail = ""
+    @Published var actionText: InterfaceMessage?
+    var actionNote: String? {
+        get { actionText?.text }
+        set { actionText = newValue.map(InterfaceMessage.init(literal:)) }
+    }
+    @Published var probeDiagnostics = ProbeDiagnostics()
+    @Published var issueText: InterfaceMessage?
+    var error: String? {
+        get { issueText?.text }
+        set { issueText = newValue.map(InterfaceMessage.init(literal:)) }
+    }
     var title: String { controlName }
     var hardwareAvailable: Bool { maximum != nil && hardwarePercent != nil }
     var storageKey: String { key.uuid + "|" + key.location }
@@ -92,8 +99,17 @@ import SwiftUI
 
 @MainActor final class DisplayStore: ObservableObject {
     @Published var displays: [DisplayModel] = []
-    @Published var scanning = false
-    @Published var banner = "正在查找显示器…"
+    @Published var scanning = false {
+        didSet { if !scanning { resumeSleepRecoveryIfReady() } }
+    }
+    @Published var sleepSettings: SleepSettings
+    @Published var sleepSession: SleepSession?
+    var sleepRecoveryTask: Task<Void, Never>?
+    @Published var bannerText = InterfaceMessage("Looking for displays…", "正在查找显示器…")
+    var banner: String {
+        get { bannerText.text }
+        set { bannerText = InterfaceMessage(literal: newValue) }
+    }
     @Published var scenes: [DisplayScene] = []
     @Published var recoveryShortcutAvailable = false
     let defaults: UserDefaults?
@@ -112,6 +128,7 @@ import SwiftUI
     let nativeObserver = NativeBrightnessObserver()
     let gamma = GammaDimming()
     var controlsDidChange: ((ControlPreferences) -> Void)?
+    var languageDidChange: (() -> Void)?
     var availabilityDidChange: (() -> Void)?
     var refreshChannelsTask: Task<Void, Never>?
     var recordingShortcut = false { didSet { if oldValue != recordingShortcut { configureKeys() } } }
@@ -161,13 +178,16 @@ import SwiftUI
     @Published var connectionPreview = false
     @Published private var changingOutput = false
     @Published private(set) var restoring = false
-    @Published private(set) var recoveryError: String?
+    @Published private var recoveryIssue: InterfaceMessage?
+    var recoveryError: String? { recoveryIssue?.text }
     private var restoreAfterChange = false
     // Unlike the discovery generation, only a user recovery supersedes an
     // entire multi-display action. A normal topology change is expected.
     private(set) var controlSession = UUID()
     var connectionBusy: Bool { changingOutput || restoring }
-    @Published var hostSwitchBusy = false
+    @Published var hostSwitchBusy = false {
+        didSet { if !hostSwitchBusy { resumeSleepRecoveryIfReady() } }
+    }
     private var disconnectedDisplays: [String: DisplayModel] = [:]
     @Published var connectionRecoveryFailed = false
     let windowsBridge: WindowsBridgeControl
@@ -181,7 +201,6 @@ import SwiftUI
     private var pollingSession: AutomationSession?
     var outputBusy: Bool { scanning || connectionBusy || hostSwitchBusy || connectionRecoveryFailed }
     var canUseBuiltIn: Bool { !outputBusy && displays.contains { $0.builtIn && !$0.isDisconnected } }
-    var canUseSleep: Bool { canUseBuiltIn && liveDisplays.contains { $0.builtIn && $0.tuning.brightness.enabled } }
     var canUseOnlyBuiltIn: Bool { canUseBuiltIn && displays.contains { !$0.builtIn && !$0.isDisconnected } }
     var liveDisplays: [DisplayModel] { displays.filter { !$0.isDisconnected } }
     func supportsDisconnect(_ display: DisplayModel) -> Bool {
@@ -223,6 +242,7 @@ import SwiftUI
         let preferences: UserDefaults? = preview ? nil : .standard
         self.defaults = preferences
         self.controls = ControlPreferences.load(preferences)
+        self.sleepSettings = SleepSettings.load(preferences)
         self.screenSource = screens ?? { preview ? [] : ScreenDescriptor.current() }
         self.hardware = hardware ?? HardwareClient(executable: preview ? URL(fileURLWithPath: "/usr/bin/false") : nil)
         self.overlays = OverlayController(preview: preview)
@@ -266,7 +286,22 @@ import SwiftUI
         if let wakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver) }
         remoteArrivalTask?.cancel()
         settling?.cancel()
+        sleepRecoveryTask?.cancel()
         refreshChannelsTask?.cancel()
+    }
+
+    func setInterfaceLanguage(_ next: InterfaceLanguage, preferredLanguages: [String] = Locale.preferredLanguages) {
+        let wasEnglish = L10n.isEnglish
+        let previous = L10n.preference
+        L10n.use(next, preferredLanguages: preferredLanguages)
+        if previous != next { defaults?.set(next.rawValue, forKey: InterfaceLanguage.defaultsKey) }
+        guard previous != next || wasEnglish != L10n.isEnglish else { return }
+        if wasEnglish != L10n.isEnglish {
+            hud.dismiss()
+            displays.forEach { $0.refreshProbeLanguage() }
+        }
+        objectWillChange.send()
+        languageDidChange?()
     }
 
     var automationSession: AutomationSession? {
@@ -282,7 +317,8 @@ import SwiftUI
 
     private func localArrival(source: String) {
         guard let session = automationSession, let display = sharedDisplays.first else {
-            inputAutomation.status = "请检查局域网配对和唯一的共享屏幕映射，未发送命令"
+            inputAutomation.statusText = InterfaceMessage(
+                "Check LAN pairing and map exactly one shared display. No command sent.", "请检查局域网配对和唯一的共享屏幕映射，未发送命令")
             return
         }
         Task { [weak self] in
@@ -294,7 +330,8 @@ import SwiftUI
             }
             guard self.automationSession == session, self.inputAutomation.triggerPresent else { return }
             guard self.canSwitchToMac(display) else {
-                self.inputAutomation.status = "显示器正在切换，本次接入未发送命令"
+                self.inputAutomation.statusText = InterfaceMessage(
+                    "A display switch is in progress. No additional command sent.", "显示器正在切换，本次接入未发送命令")
                 return
             }
             await self.switchToMac(display, source: source)
@@ -339,13 +376,18 @@ import SwiftUI
                         let mode =
                             HostLayoutMode(rawValue: self.defaults?.string(forKey: "host.layoutMode") ?? "") ?? .keep
                         guard self.canSwitchToWindows(display, disconnect: mode == .disconnect) else {
-                            self.inputAutomation.status = "当前布局无法安全切到 Windows，未发送命令"
+                            self.inputAutomation.statusText = InterfaceMessage(
+                                "This layout can’t switch safely to Windows. No command sent.",
+                                "当前布局无法安全切到 Windows，未发送命令")
                             return
                         }
-                        self.inputAutomation.status = "Windows 检测到键鼠接入，正在请求切到 HDMI 2"
+                        self.inputAutomation.statusText = InterfaceMessage(
+                            "Device connected to Windows. Requesting HDMI 2…", "Windows 检测到键鼠接入，正在请求切到 HDMI 2")
                         await self.switchToWindows(display, mode: mode, automatic: true)
                         if self.automationSession == session {
-                            self.inputAutomation.status = display.error ?? display.actionNote ?? "已处理接入，请确认屏幕画面"
+                            self.inputAutomation.statusText =
+                                display.issueText ?? display.actionText
+                                ?? InterfaceMessage("Connection handled. Check the picture.", "已处理接入，请确认屏幕画面")
                         }
                     }
                 } catch is CancellationError {
@@ -353,7 +395,7 @@ import SwiftUI
                 } catch {
                     guard !Task.isCancelled, self.automationSession == session else { continue }
                     policy.failed()
-                    self.windowsBridge.reportArrivalProblem(error.localizedDescription)
+                    self.windowsBridge.reportArrivalProblem(InterfaceMessage(error: error))
                 }
             }
         }
@@ -438,10 +480,10 @@ import SwiftUI
             for d in liveDisplays {
                 clearHardwareReadings(d)
                 d.probing = false
-                d.note = "软件调暗可用"
-                d.probeDetail = error.localizedDescription
+                d.probeDiagnostics = .failed(error)
             }
-            banner = "硬件检测失败，仍可使用黑屏和软件调暗"
+            bannerText = InterfaceMessage(
+                "Hardware detection failed. Blackout and software dimming are still available.", "硬件检测失败，仍可使用黑屏和软件调暗")
         }
         if connectionRecoveryFailed { await reconcileFailedRecovery() }
     }
@@ -520,7 +562,12 @@ import SwiftUI
         updateOverlay(display)
         availabilityDidChange?()
     }
-    func restoreAll(restoreDisconnected: Bool = true) {
+    func restoreAll(restoreDisconnected: Bool = true, resumeSleep: Bool = true) {
+        if restoreDisconnected && !resumeSleep {
+            sleepRecoveryTask?.cancel()
+            sleepRecoveryTask = nil
+            sleepSession = nil
+        }
         if restoreDisconnected { requestConnectionRestore() }
         cancelAdjustments()
         let gammaFailures = gamma.restoreAll()
@@ -538,11 +585,19 @@ import SwiftUI
         }
         overlays.removeAll()
         if !gammaFailures.isEmpty {
-            for d in displays where gammaFailures.contains(d.key) { d.error = "色彩表未恢复，可再次点击恢复所有屏幕" }
-            banner = "已移除遮罩，部分屏幕的色彩表尚未恢复"
+            for d in displays where gammaFailures.contains(d.key) {
+                d.issueText = InterfaceMessage(
+                    "Couldn’t restore the color table. Try Restore All again.", "色彩表未恢复，可再次点击恢复所有屏幕")
+            }
+            bannerText = InterfaceMessage(
+                "Overlays removed. Some color tables have not been restored.", "已移除遮罩，部分屏幕的色彩表尚未恢复")
         } else if restoreDisconnected {
-            banner = restoring || restoreAfterChange ? "正在恢复显示连接，软件遮罩已清除" : "已清除软件黑屏与调暗"
+            bannerText =
+                restoring || restoreAfterChange
+                ? InterfaceMessage("Restoring connections. Overlays removed.", "正在恢复显示连接，软件遮罩已清除")
+                : InterfaceMessage("Blackout and dimming cleared.", "已清除软件黑屏与调暗")
         }
+        if restoreDisconnected && resumeSleep { beginSleepRecovery() }
     }
     func onlyMain() {
         for d in displays where !d.isDisconnected {
@@ -562,9 +617,12 @@ import SwiftUI
                 // A still-active gamma reduction plus a shade could leave the
                 // screen almost black. Only an explicit blackout may cover it.
                 skipOverlay = !display.shade.blackedOut
-                display.error = "原始色彩表未能恢复，请重新检测或使用系统显示器设置"
+                display.issueText = InterfaceMessage(
+                    "Couldn’t restore the color table. Detect the display again or use macOS Displays settings.",
+                    "原始色彩表未能恢复，请重新检测或使用系统显示器设置")
             } else if wantsGamma {
-                display.actionNote = "无法使用伽马调光，已改用软件遮罩"
+                display.actionText = InterfaceMessage(
+                    "Gamma dimming unavailable. Using a software overlay.", "无法使用伽马调光，已改用软件遮罩")
             }
         }
         overlays.update(
@@ -587,11 +645,11 @@ import SwiftUI
         defer { display.commandBusy = false }
         do {
             _ = try await hardware.call("set", key: display.key, feature: feature, value: value)
-            display.actionNote = "命令已发送 · 请观察显示器确认"
+            display.actionText = InterfaceMessage("Command sent. Check the display.", "命令已发送 · 请观察显示器确认")
             // A successful write is not a physical-result confirmation.
             return true
         } catch {
-            display.error = error.localizedDescription
+            display.issueText = InterfaceMessage(error: error)
             return false
         }
     }
@@ -613,7 +671,10 @@ import SwiftUI
                 !display.isDisconnected, liveKeys.count > 1
             else {
                 if createdLease { restoreAfterChange = true }
-                if session == controlSession { display.error = "屏幕布局已变化，请重新检测后再试" }
+                if session == controlSession {
+                    display.issueText = InterfaceMessage(
+                        "The layout changed. Detect the displays and try again.", "屏幕布局已变化，请重新检测后再试")
+                }
                 return
             }
             disconnectedDisplays[display.key.uuid] = display
@@ -629,7 +690,7 @@ import SwiftUI
             connectionPreview = mode.automaticallyRestores
             banner = ""
         } catch {
-            display.error = error.localizedDescription
+            display.issueText = InterfaceMessage(error: error)
             if (createdLease || attempted) && connection.directory != nil && !connectionRecoveryFailed {
                 restoreAfterChange = true
             }
@@ -644,6 +705,7 @@ import SwiftUI
 
     private func finishOutputChange() {
         changingOutput = false
+        defer { resumeSleepRecoveryIfReady() }
         if restoreAfterChange {
             restoreAfterChange = false
             restoreLease()
@@ -657,9 +719,12 @@ import SwiftUI
             do {
                 try connection.setRecovery(mode)
                 connectionPreview = mode.automaticallyRestores
-                banner = mode.automaticallyRestores ? "已启动恢复倒计时" : "已保持关闭，可随时恢复"
+                bannerText =
+                    mode.automaticallyRestores
+                    ? InterfaceMessage("Recovery countdown started.", "已启动恢复倒计时")
+                    : InterfaceMessage("Output will stay off until you restore it.", "已保持关闭，可随时恢复")
             } catch {
-                banner = error.localizedDescription
+                bannerText = InterfaceMessage(error: error)
                 return
             }
         }
@@ -670,9 +735,9 @@ import SwiftUI
         do {
             try connection.keepOff()
             connectionPreview = false
-            banner = "已保持关闭 · 可逐屏恢复或恢复全部"
+            bannerText = InterfaceMessage("Output held. Restore one display or all of them.", "已保持关闭 · 可逐屏恢复或恢复全部")
         } catch {
-            disconnectedDisplays.values.forEach { $0.error = error.localizedDescription }
+            disconnectedDisplays.values.forEach { $0.issueText = InterfaceMessage(error: error) }
             requestConnectionRestore()
         }
     }
@@ -688,10 +753,10 @@ import SwiftUI
             disconnectedDisplays.removeValue(forKey: display.key.uuid)
             if connectionUUIDs.isEmpty { restoreLease() }
             await refresh()
-            banner = "已重新连接 \(display.title)"
+            bannerText = InterfaceMessage("Reconnected \(display.title)", "已重新连接 \(display.title)")
             return true
         } catch {
-            display.error = error.localizedDescription
+            display.issueText = InterfaceMessage(error: error)
             return false
         }
     }
@@ -714,10 +779,10 @@ import SwiftUI
             connectionPreview = false
             restoring = true
             connectionRecoveryFailed = false
-            recoveryError = nil
+            recoveryIssue = nil
         } catch {
-            recoveryError = error.localizedDescription
-            disconnectedDisplays.values.forEach { $0.error = error.localizedDescription }
+            recoveryIssue = InterfaceMessage(error: error)
+            disconnectedDisplays.values.forEach { $0.issueText = InterfaceMessage(error: error) }
             connectionRecoveryFailed = true
             restoring = false
         }
@@ -741,9 +806,9 @@ import SwiftUI
         disconnectedDisplays.removeAll()
         connectionUUIDs.removeAll()
         connectionRecoveryFailed = false
-        recoveryError = nil
+        recoveryIssue = nil
         connectionPreview = false
-        banner = "所有屏幕已重新输出 · 已采用当前桌面排列"
+        bannerText = InterfaceMessage("All outputs are active. Using the current layout.", "所有屏幕已重新输出 · 已采用当前桌面排列")
         ControlTrace.log(
             "outputs_recovered_current_layout", operation: lease.deletingLastPathComponent().lastPathComponent)
     }
@@ -753,25 +818,30 @@ import SwiftUI
         connectionPreview = false
         let result = connection.result()
         if result?.ok == true {
-            recoveryError = nil
+            recoveryIssue = nil
             disconnectedDisplays.values.forEach { $0.isDisconnected = false }
             connection.finish()
             connectionUUIDs.removeAll()
             disconnectedDisplays.removeAll()
             connectionRecoveryFailed = false
-            guard defaults != nil else { return }
+            guard defaults != nil else {
+                resumeSleepRecoveryIfReady()
+                return
+            }
             Task {
                 await refresh()
                 if !scanning && connection.directory == nil && banner.isEmpty {
-                    banner = "屏幕已恢复 · 原布局已验证"
+                    bannerText = InterfaceMessage("Displays restored. Original layout verified.", "屏幕已恢复 · 原布局已验证")
                 }
             }
         } else {
-            let reason = result?.error ?? "恢复程序意外结束，已保留恢复记录"
-            recoveryError = reason
+            let reason =
+                result?.error.map { InterfaceMessage(error: $0) }
+                ?? InterfaceMessage("Recovery stopped unexpectedly. Recovery data was kept.", "恢复程序意外结束，已保留恢复记录")
+            recoveryIssue = reason
             connectionRecoveryFailed = true
-            disconnectedDisplays.values.forEach { $0.error = reason }
-            banner = reason
+            disconnectedDisplays.values.forEach { $0.issueText = reason }
+            bannerText = reason
             if defaults != nil { Task { await refresh() } }
         }
     }
@@ -784,7 +854,7 @@ func inputName(_ value: Int?) -> String {
     case 17: return "HDMI 1"
     case 18: return "HDMI 2"
     case 27: return "USB-C"
-    case .some(let n): return "输入 \(n)"
-    case nil: return "未读取"
+    case .some(let n): return L("Input \(n)", "输入 \(n)")
+    case nil: return L("Unknown", "未读取")
     }
 }

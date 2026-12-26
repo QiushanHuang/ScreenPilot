@@ -4,6 +4,7 @@ import SwiftUI
 struct DisplayOverview: View {
     @ObservedObject var store: DisplayStore
     var layout = WorkspaceLayout()
+    var configureSleep: () -> Void = {}
     let scrollTo: (DeviceKey) -> Void
     @State private var selected: DeviceKey?
     @State private var hover: DeviceKey?
@@ -12,12 +13,12 @@ struct DisplayOverview: View {
     var body: some View {
         if store.displays.isEmpty {
             if store.scanning {
-                ProgressView("正在查找显示器…").frame(maxWidth: .infinity, minHeight: 220)
+                ProgressView(L("Looking for displays…", "正在查找显示器…")).frame(maxWidth: .infinity, minHeight: 220)
             } else {
                 ContentUnavailableView {
-                    Label("没有检测到显示器", systemImage: "display")
+                    Label(L("No Displays Found", "没有检测到显示器"), systemImage: "display")
                 } actions: {
-                    Button("重新检测") { Task { await store.refresh() } }
+                    Button(L("Detect Again", "重新检测")) { Task { await store.refresh() } }
                 }
             }
         } else {
@@ -34,7 +35,8 @@ struct DisplayOverview: View {
                         }
                         if live.contains(where: \.builtIn) {
                             Divider().padding(.vertical, 16)
-                            WorkspaceActions(store: store).frame(width: 228)
+                            WorkspaceActions(store: store, configureSleep: configureSleep).frame(
+                                width: L10n.isEnglish ? 255 : 238)
                         }
                     }
                     .frame(height: layout.compact ? 122 : live.count == 1 ? 134 : 166)
@@ -43,33 +45,42 @@ struct DisplayOverview: View {
                     .padding(.bottom, layout.compact ? 2 : 5)
                 }
                 HStack(spacing: 8) {
-                    Text("逐屏控制").font(.system(size: 16, weight: .semibold)).accessibilityAddTraits(.isHeader)
+                    Text(L("Per Display", "逐屏控制")).font(.system(size: 16, weight: .semibold)).accessibilityAddTraits(
+                        .isHeader)
                     Spacer()
                     if store.displays.contains(where: store.supportsDisconnect) && store.displays.count > 1 {
-                        Text("停止输出后").font(.callout).foregroundStyle(AppPalette.secondary)
+                        Text(L("After stopping output", "停止输出后")).font(.callout).foregroundStyle(AppPalette.secondary)
                         Picker(
-                            "停止输出后的恢复方式",
+                            L("Output recovery", "停止输出后的恢复方式"),
                             selection: Binding(
                                 get: { store.outputRecovery }, set: { store.updateStoppedRecovery($0) }
                             )
                         ) {
-                            Text("15 秒后恢复").tag(OutputRecoveryMode.preview)
-                            Text("手动恢复").tag(OutputRecoveryMode.manual)
+                            Text(L("Restore in 15s", "15 秒后恢复")).tag(OutputRecoveryMode.preview)
+                            Text(L("Manual", "手动恢复")).tag(OutputRecoveryMode.manual)
                         }
                         .labelsHidden().fixedSize()
                         .disabled(store.outputBusy)
-                        .help("默认用于逐屏停止和仅用内置屏。更改也会影响当前已停止的输出。")
+                        .help(
+                            L(
+                                "Applies to Stop Output, Laptop Only and any currently stopped outputs.",
+                                "默认用于逐屏停止和仅用内置屏。更改也会影响当前已停止的输出。"))
                     }
                 }
                 .padding(.horizontal, 2)
                 ForEach(store.displays, id: \.key) { display in
-                    DisplayRow(display: display, store: store, narrow: layout.narrow)
-                        .padding(.horizontal, layout.narrow ? 12 : 16)
-                        .padding(.vertical, layout.compact ? 11 : 14)
-                        .panel(selected: (hover ?? selected) == display.key)
-                        .accessibilityElement(children: .contain)
-                        .accessibilityLabel("屏幕 \(display.number)，\(display.title)")
-                        .id(display.key)
+                    DisplayRow(
+                        display: display, store: store, narrow: layout.narrow,
+                        tightControls: layout.tightControls && L10n.isEnglish
+                    )
+                    .padding(.horizontal, layout.narrow ? 12 : 16)
+                    .padding(.vertical, layout.compact ? 11 : 14)
+                    .panel(selected: (hover ?? selected) == display.key)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel(
+                        L("Display \(display.number), \(display.title)", "屏幕 \(display.number)，\(display.title)")
+                    )
+                    .id(display.key)
                 }
             }
             .accessibilityElement(children: .contain)
@@ -83,28 +94,48 @@ struct DisplayOverview: View {
 
 private struct WorkspaceActions: View {
     @ObservedObject var store: DisplayStore
+    let configureSleep: () -> Void
 
     var body: some View {
         VStack(spacing: 0) {
             if store.displays.contains(where: { !$0.builtIn }) {
                 let fallback = store.liveDisplays.contains { !$0.builtIn && !store.supportsDisconnect($0) }
                 WorkspaceButton(
-                    title: "仅用内置屏", icon: "laptopcomputer",
-                    detail: fallback ? "未识别的外屏将软件黑屏" : "停止外屏输出，桌面可能重排"
+                    title: L("Laptop Only", "仅用内置屏"), icon: "laptopcomputer",
+                    detail: fallback
+                        ? L("Covers unidentified displays", "未识别的外屏将软件黑屏") : L("Windows may move.", "停止外屏输出，桌面可能重排")
                 ) {
                     Task { await store.onlyBuiltIn() }
                 }
                 .disabled(!store.canUseOnlyBuiltIn)
                 Divider().padding(.horizontal, 10)
             }
-            WorkspaceButton(
-                title: "睡眠模式", icon: "moon.stars",
-                detail: store.displays.count > 1 ? "外屏保持关闭，内置屏约 6%" : "内置屏约 6%，Mac 继续运行"
-            ) {
-                Task { await store.onlyBuiltIn(sleep: true) }
+            HStack(spacing: 2) {
+                WorkspaceButton(
+                    title: store.sleepActive ? L("Exit Sleep Mode", "退出睡眠模式") : L("Sleep Mode", "睡眠模式"),
+                    icon: store.sleepActive ? "sunrise" : "moon.stars",
+                    detail: store.sleepSession?.interrupted == true
+                        ? L("Retry recovery", "再次点击以完成恢复")
+                        : store.sleepActive ? store.sleepSettings.recovery.title : store.sleepSettings.summary
+                ) {
+                    if store.sleepActive { store.restoreAll() } else { Task { await store.onlyBuiltIn(sleep: true) } }
+                }
+                .disabled(store.sleepActive ? store.returningFromSleep : !store.canUseSleep)
+                .accessibilityIdentifier("workspace.sleep")
+                .help(
+                    store.sleepActive
+                        ? L("Restore output and apply your selected recovery behavior.", "恢复输出，并应用你选择的亮度恢复方式。")
+                        : L(
+                            "Your Mac stays awake. Choose brightness and external display actions in Sleep settings.",
+                            "Mac 继续运行。在睡眠设置中可指定亮度和外屏动作。"))
+                Button(action: configureSleep) {
+                    Image(systemName: "slider.horizontal.3").frame(width: 27, height: 30).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).foregroundStyle(AppPalette.accent)
+                .accessibilityIdentifier("workspace.sleep.settings")
+                .accessibilityLabel(L("Sleep and recovery settings", "睡眠与恢复设置"))
+                .help(L("Sleep and recovery settings", "睡眠与恢复设置"))
             }
-            .disabled(!store.canUseSleep)
-            .help(store.canUseBuiltIn && !store.canUseSleep ? "请先允许调整内置屏亮度" : "Mac 继续运行。未识别的外屏仅软件黑屏，恢复后可用亮度键调亮内置屏。")
         }
         .padding(10)
     }
@@ -173,7 +204,7 @@ private struct DesktopDiagram: View {
             .accessibilityHidden(true)
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("屏幕布局")
+        .accessibilityLabel(L("Display layout", "屏幕布局"))
     }
 }
 
@@ -200,8 +231,11 @@ private struct DiagramButton: View {
                     Text("\(display.number)")
                         .font(.system(size: min(26, frame.height * 0.44), weight: .semibold, design: .rounded))
                     if frame.height > 73 && frame.width > 64 {
-                        Text(display.shade.blackedOut ? "黑屏" : display.isMain ? "主屏" : display.title)
-                            .font(.system(size: 11, weight: .medium)).lineLimit(1).padding(.horizontal, 6)
+                        Text(
+                            display.shade.blackedOut
+                                ? L("Blackout", "黑屏") : display.isMain ? L("Main", "主屏") : display.title
+                        )
+                        .font(.system(size: 11, weight: .medium)).lineLimit(1).padding(.horizontal, 6)
                     }
                 }
                 .foregroundStyle(.white)
@@ -215,11 +249,14 @@ private struct DiagramButton: View {
             .contentShape(shape)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("屏幕 \(display.number)，\(display.title)" + (display.isMain ? "，主屏" : ""))
+        .accessibilityLabel(
+            L("Display \(display.number), \(display.title)", "屏幕 \(display.number)，\(display.title)")
+                + (display.isMain ? L(", main display", "，主屏") : "")
+        )
         .accessibilityIdentifier("diagram.\(display.number)")
-        .accessibilityHint("定位到这块屏幕的控制行")
+        .accessibilityHint(L("Go to the controls for this display.", "定位到这块屏幕的控制行"))
         .accessibilityAddTraits(highlighted ? .isSelected : [])
-        .help("定位到 \(display.number) · \(display.title)")
+        .help(L("Show \(display.number) · \(display.title)", "定位到 \(display.number) · \(display.title)"))
     }
 }
 

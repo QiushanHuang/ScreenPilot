@@ -2,9 +2,14 @@ import Foundation
 import Network
 
 public struct BridgeFailure: LocalizedError {
-    public let message:String
-    public var errorDescription:String? { message }
-    public init(_ message:String) { self.message=message }
+    public let english, chinese: String
+    public var message: String { L(english, chinese) }
+    public var errorDescription: String? { message }
+    public init(_ message: String) { self.init(message, message) }
+    public init(_ english: String, _ chinese: String) {
+        self.english = english
+        self.chinese = chinese
+    }
 }
 public struct BridgeResponse: Decodable, Sendable {
     public let ok:Bool
@@ -23,7 +28,9 @@ public enum BridgeAction: Equatable,Sendable {
 }
 public enum BridgeClient {
     public static func send(host:String,port:Int,key:Data,action:BridgeAction) async throws -> BridgeResponse {
-        guard BridgeProtocol.isPrivateIPv4(host),(1024...65535).contains(port),key.count==32 else { throw BridgeFailure("配对地址、端口或密钥无效") }
+        guard BridgeProtocol.isPrivateIPv4(host),(1024...65535).contains(port),key.count==32 else {
+            throw BridgeFailure("Invalid pairing address, port, or key.", "配对地址、端口或密钥无效")
+        }
         let permit=OperationPermit()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
@@ -58,16 +65,20 @@ private final class BridgeExchange: @unchecked Sendable {
             let timer = DispatchSource.makeTimerSource(queue: self.queue)
             timer.schedule(deadline: .now() + self.action.timeout)
             timer.setEventHandler {
-                let message = self.action == .switchToMac
-                    ? "Windows 请求超时，可能已执行，请观察屏幕后再试"
-                    : "Windows 连接超时，请检查网络与配对"
-                self.finish(.failure(BridgeFailure(message)))
+                let failure = self.action == .switchToMac
+                    ? BridgeFailure(
+                        "The Windows request timed out. It may have succeeded. Check the display before trying again.",
+                        "Windows 请求超时，可能已执行，请观察屏幕后再试")
+                    : BridgeFailure("The Windows connection timed out. Check the network and pairing.", "Windows 连接超时，请检查网络与配对")
+                self.finish(.failure(failure))
             }
             self.timer=timer; timer.resume()
             self.connection.stateUpdateHandler={ state in
                 switch state {
                 case .ready:self.sendRequest()
-                case .failed(let error):self.finish(.failure(BridgeFailure("无法连接 Windows："+error.localizedDescription)))
+                case .failed(let error):
+                    let reason = error.localizedDescription
+                    self.finish(.failure(BridgeFailure("Could not connect to Windows. \(reason)", "无法连接 Windows：\(reason)")))
                 default:break
                 }
             }
@@ -88,37 +99,54 @@ private final class BridgeExchange: @unchecked Sendable {
         connection.receive(minimumIncompleteLength:1,maximumLength:8192) { bytes,_,complete,error in
             guard self.continuation != nil else { return }
             if let bytes { self.data.append(bytes) }
-            if self.data.count>8192 { self.finish(.failure(BridgeFailure("Windows 返回数据超出限制"))); return }
+            if self.data.count>8192 { self.finish(.failure(BridgeFailure("The Windows response is too large.", "Windows 返回数据超出限制"))); return }
             if self.parse() { return }
             if let error { self.finish(.failure(error)) }
-            else if complete { self.finish(.failure(BridgeFailure("Windows 提前关闭连接，请检查配对 Mac 地址和程序状态"))) }
+            else if complete {
+                self.finish(.failure(BridgeFailure(
+                    "Windows closed the connection early. Check the paired Mac address and the Windows app.",
+                    "Windows 提前关闭连接，请检查配对 Mac 地址和程序状态")))
+            }
             else { self.receive() }
         }
     }
     func parse() -> Bool {
         guard let separator=data.range(of:Data("\r\n\r\n".utf8)) else { return false }
-        guard let text=String(data:data[..<separator.lowerBound],encoding:.utf8) else { finish(.failure(BridgeFailure("响应头无效"))); return true }
+        guard let text=String(data:data[..<separator.lowerBound],encoding:.utf8) else { finish(.failure(BridgeFailure("Invalid response headers.", "响应头无效"))); return true }
         let lines=text.components(separatedBy:"\r\n"), first=lines[0].split(separator:" ")
-        guard first.count>=2,first[0].hasPrefix("HTTP/1."),let status=Int(first[1]) else { finish(.failure(BridgeFailure("响应状态无效"))); return true }
+        guard first.count>=2,first[0].hasPrefix("HTTP/1."),let status=Int(first[1]) else { finish(.failure(BridgeFailure("Invalid response status.", "响应状态无效"))); return true }
         var headers:[String:String]=[:]
         for line in lines.dropFirst() {
-            guard let colon=line.firstIndex(of:":") else { finish(.failure(BridgeFailure("响应头无效"))); return true }
+            guard let colon=line.firstIndex(of:":") else { finish(.failure(BridgeFailure("Invalid response headers.", "响应头无效"))); return true }
             let name=line[..<colon].lowercased()
-            guard headers[name]==nil else { finish(.failure(BridgeFailure("响应头重复"))); return true }
+            guard headers[name]==nil else { finish(.failure(BridgeFailure("Duplicate response header.", "响应头重复"))); return true }
             headers[name]=line[line.index(after:colon)...].trimmingCharacters(in:.whitespaces)
         }
-        guard headers["transfer-encoding"]==nil,let raw=headers["content-length"],let length=Int(raw),(0...4096).contains(length) else { finish(.failure(BridgeFailure("响应长度无效"))); return true }
+        guard headers["transfer-encoding"]==nil,let raw=headers["content-length"],let length=Int(raw),(0...4096).contains(length) else { finish(.failure(BridgeFailure("Invalid response length.", "响应长度无效"))); return true }
         guard data.count>=separator.upperBound+length else { return false }
         let body=Data(data[separator.upperBound..<(separator.upperBound+length)])
         let expected=BridgeProtocol.responseSignature(key:key,nonce:nonce,status:status,body:body)
-        guard let signature=headers["x-sp-response"],constantTimeEqual(expected,signature) else { finish(.failure(BridgeFailure("Windows 响应校验失败，请重新配对"))); return true }
+        guard let signature=headers["x-sp-response"],constantTimeEqual(expected,signature) else {
+            finish(.failure(BridgeFailure("Could not verify the Windows response. Pair again.", "Windows 响应校验失败，请重新配对")))
+            return true
+        }
         do {
             let reply=try JSONDecoder().decode(BridgeResponse.self,from:body)
             guard status==200,reply.ok else {
-                let reason=reply.error=="unknown_action" ? "Windows 程序需要升级" : reply.error=="authentication_failed" ? "请求认证失败，请检查配对及两台电脑的时间" : "Windows 未能控制选定显示器，请检查连接及程序输出"
-                throw BridgeFailure(reason)
+                switch reply.error {
+                case "unknown_action":
+                    throw BridgeFailure("Update the Windows app.", "Windows 程序需要升级")
+                case "authentication_failed":
+                    throw BridgeFailure("Authentication failed. Check pairing and both computers’ clocks.", "请求认证失败，请检查配对及两台电脑的时间")
+                default:
+                    throw BridgeFailure(
+                        "Windows could not control the selected display. Check the connection and the Windows app’s output.",
+                        "Windows 未能控制选定显示器，请检查连接及程序输出")
+                }
             }
-            guard action.method == "GET" ? reply.ready==true : reply.sent==true else { throw BridgeFailure("Windows 返回了不完整的执行状态") }
+            guard action.method == "GET" ? reply.ready==true : reply.sent==true else {
+                throw BridgeFailure("Windows returned an incomplete status.", "Windows 返回了不完整的执行状态")
+            }
             finish(.success(reply))
         } catch { finish(.failure(error)) }
         return true

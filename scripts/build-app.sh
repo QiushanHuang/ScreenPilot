@@ -41,7 +41,9 @@ cat > "$app_dir/Contents/Info.plist" <<PLIST
 <key>CFBundleExecutable</key><string>ScreenPilot</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>$version</string>
-<key>CFBundleVersion</key><string>23</string>
+<key>CFBundleVersion</key><string>24</string>
+<key>CFBundleDevelopmentRegion</key><string>en</string>
+<key>CFBundleLocalizations</key><array><string>en</string><string>zh-Hans</string></array>
 <key>NSHumanReadableCopyright</key><string>© 2026 QiushanHuang</string>
 <key>SPCopyrightOwner</key><string>QiushanHuang</string>
 <key>CFBundleIconFile</key><string>ScreenPilotBrand-v2</string>
@@ -50,6 +52,12 @@ cat > "$app_dir/Contents/Info.plist" <<PLIST
 <key>NSPrincipalClass</key><string>NSApplication</string>
 </dict></plist>
 PLIST
+for lang in en zh-Hans; do
+    folder="$app_dir/Contents/Resources/$lang.lproj"
+    mkdir -p "$folder"
+    cp "Resources/$lang.lproj/InfoPlist.strings" "$folder/"
+    plutil -lint "$folder/InfoPlist.strings"
+done
 # SwiftPM Release builds still carry local debug-map paths. Strip only
 # the distribution copies before signing. Keep the originals for debugging.
 xcrun strip -S -x "$app_dir/Contents/MacOS/ScreenPilot"

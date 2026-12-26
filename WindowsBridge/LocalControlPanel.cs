@@ -18,8 +18,8 @@ public static partial class ScreenPilotBridge {
     static readonly SwitchGate switches=new SwitchGate();
     static readonly Stopwatch switchClock=Stopwatch.StartNew();
     static event Action PanelChanged;
-    static volatile string networkStatus="网络未启用";
-    static string NetworkStatus {
+    static volatile Phrase networkStatus=Words.NetworkOff;
+    static Phrase NetworkStatus {
         get { return networkStatus; }
         set {
             if(networkStatus==value) return;
@@ -46,25 +46,95 @@ public static partial class ScreenPilotBridge {
         File.WriteAllLines(temp,new string[] { "listen="+(s.ListenIP??""),"mac="+(s.MacIP??""),"device="+Convert.ToBase64String(Encoding.UTF8.GetBytes(s.DeviceID)),"description="+Convert.ToBase64String(Encoding.UTF8.GetBytes(s.Description)),"protectedKey="+s.ProtectedKey,"network="+s.NetworkEnabled,"auto="+s.AutoEnabled,"trigger="+s.TriggerMode,"keyboard="+Convert.ToBase64String(Encoding.UTF8.GetBytes(s.KeyboardID)),"mouse="+Convert.ToBase64String(Encoding.UTF8.GetBytes(s.MouseID)) });
         if(File.Exists(ConfigFile)) File.Replace(temp,ConfigFile,null);else File.Move(temp,ConfigFile);
     }
+    // Each open view owns its bindings. Refresh captions only, never reconstruct
+    // a dialog, issue a network request or repopulate an editable address.
+    sealed class Translations : IDisposable {
+        readonly List<Action> refresh=new List<Action>();
+        public Translations() { AppLanguage.Changed+=Refresh; }
+        public void Dispose() { AppLanguage.Changed-=Refresh; }
+        void Refresh() { foreach(var action in refresh) action(); }
+        public void Bind(Action action) { refresh.Add(action);action(); }
+        public T Caption<T>(T control,Phrase text) where T:Control {
+            Bind(delegate { control.Text=text; });
+            return control;
+        }
+        public T Name<T>(T control,Phrase name) where T:Control {
+            Bind(delegate { control.AccessibleName=name; });
+            return control;
+        }
+        public ToolStripItem Menu(ContextMenuStrip menu,Phrase caption,EventHandler click) {
+            var item=menu.Items.Add(caption,null,click);
+            Bind(delegate { item.Text=caption; });
+            return item;
+        }
+        public FlowLayoutPanel LanguageRow(Form parent) {
+            var row=new FlowLayoutPanel { AutoSize=true,WrapContents=false,Margin=new Padding(0,0,0,14) };
+            var label=Caption(new Label { AutoSize=true,Margin=new Padding(0,5,14,0) },Words.Language);
+            var picker=Name(new ComboBox { Width=200,DropDownStyle=ComboBoxStyle.DropDownList },Words.Language);
+            Bind(delegate {
+                picker.BeginUpdate();
+                try {
+                    picker.Items.Clear();
+                    picker.Items.AddRange(new object[] { Words.SystemMode.ToString(),"简体中文","English" });
+                    picker.SelectedIndex=Array.IndexOf(AppLanguage.Modes,AppLanguage.Mode);
+                } finally { picker.EndUpdate(); }
+            });
+            // Programmatic rebinding must never write settings.
+            picker.SelectionChangeCommitted+=delegate {
+                int index=picker.SelectedIndex;
+                if(index<0) return;
+                if(!AppLanguage.TryChange(ConfigDir,AppLanguage.Modes[index])) {
+                    picker.SelectedIndex=Array.IndexOf(AppLanguage.Modes,AppLanguage.Mode);
+                    MessageBox.Show(parent,Words.LanguageError,Words.App,MessageBoxButtons.OK,MessageBoxIcon.Warning);
+                }
+            };
+            row.Controls.Add(label);row.Controls.Add(picker);
+            return row;
+        }
+    }
+    sealed class StatusLabel:Label {
+        Phrase message;
+        public Phrase Message {
+            set { message=value;RefreshLanguage(); }
+        }
+        public void RefreshLanguage() { if(message!=null) Text=message; }
+    }
+    // App-owned action buttons follow the app language even if the Windows
+    // display language differs. Cancellation is always the default.
+    static bool Confirm(Form parent,Phrase title,Phrase prompt) {
+        using(var icon=BrandIcon())
+        using(var form=new Form { Icon=icon,Text=title,ClientSize=new Size(540,190),StartPosition=FormStartPosition.CenterParent,
+            Font=parent.Font,FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false,ShowInTaskbar=false }) {
+            var body=new Label { Text=prompt,Left=20,Top=20,Width=500,Height=104,UseMnemonic=false };
+            var cancel=new Button { Text=Words.Cancel,Left=265,Top=135,Width=120,Height=35,DialogResult=DialogResult.Cancel };
+            var ok=new Button { Text=Words.Continue,Left=400,Top=135,Width=120,Height=35,DialogResult=DialogResult.OK };
+            form.Controls.AddRange(new Control[] { body,cancel,ok });form.CancelButton=cancel;form.AcceptButton=cancel;
+            form.ActiveControl=cancel;
+            return form.ShowDialog(parent)==DialogResult.OK;
+        }
+    }
     static Settings SetupLocal() {
         var screens=Screens();
         try {
             using(var icon=BrandIcon())
-            using(var form=new Form { Icon=icon, Text="欢迎使用屏幕管家",ClientSize=new Size(580,220),StartPosition=FormStartPosition.CenterScreen,Font=new Font("Segoe UI",10),FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false }) {
-                var text=new Label { Text="选择同时连接 Mac HDMI 1 和 Windows HDMI 2 的显示器",Left=20,Top=25,Width=540,Height=42 };
-                var choice=new ComboBox { Left=20,Top=70,Width=540,DropDownStyle=ComboBoxStyle.DropDownList,AccessibleName="共享显示器" };
+            using(var form=new Form { Icon=icon,ClientSize=new Size(620,288),StartPosition=FormStartPosition.CenterScreen,
+                Font=new Font("Segoe UI",10),FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false })
+            using(var ui=new Translations()) {
+                ui.Caption(form,Words.Welcome);
+                var language=ui.LanguageRow(form);language.Location=new Point(20,16);
+                var text=ui.Caption(new Label { Left=20,Top=63,Width=580,Height=46 },screens.Count==0?Words.NoDisplay:Words.PickDisplay);
+                var choice=ui.Name(new ComboBox { Left=20,Top=112,Width=580,DropDownStyle=ComboBoxStyle.DropDownList },Words.SharedDisplay);
                 foreach(var screen in screens) choice.Items.Add(screen.Physical.Description+" · "+screen.Device);
                 if(screens.Count==1) choice.SelectedIndex=0;
-                var note=new Label { Text="请先在显示器菜单中开启 DDC/CI。保存选择不会切换输入源。",Left=20,Top=110,Width=540,Height=42,ForeColor=Color.DimGray };
-                var cancel=new Button { Text="取消",Left=310,Top=160,Width=105,Height=32,DialogResult=DialogResult.Cancel };
-                var ok=new Button { Text="开始使用",Left=430,Top=160,Width=130,Height=32,DialogResult=DialogResult.OK,Enabled=choice.SelectedIndex>=0 };
+                var note=ui.Caption(new Label { Left=20,Top=158,Width=580,Height=57,ForeColor=Color.DimGray },Words.EnableDDC);
+                var cancel=ui.Caption(new Button { Left=330,Top=234,Width=120,Height=34,DialogResult=DialogResult.Cancel },Words.Cancel);
+                var ok=ui.Caption(new Button { Left=466,Top=234,Width=134,Height=34,DialogResult=DialogResult.OK,Enabled=choice.SelectedIndex>=0 },Words.Start);
                 choice.SelectedIndexChanged+=delegate { ok.Enabled=choice.SelectedIndex>=0; };
-                if(screens.Count==0) text.Text="未找到可控制的显示器。请接好视频线、唤醒显示器后重新打开软件。";
-                form.Controls.AddRange(new Control[]{text,choice,note,cancel,ok});form.AcceptButton=ok;form.CancelButton=cancel;
+                form.Controls.AddRange(new Control[]{language,text,choice,note,cancel,ok});form.AcceptButton=ok;form.CancelButton=cancel;
                 if(form.ShowDialog()!=DialogResult.OK) return null;
                 var selected=screens[choice.SelectedIndex];
                 int matches=0;foreach(var item in screens) if(item.ID==selected.ID && item.Physical.Description==selected.Physical.Description) matches++;
-                if(matches!=1) throw new Exception("显示器身份不唯一，请检查连接后重试。");
+                if(matches!=1) throw new UserMessage(Words.AmbiguousDisplay);
                 var settings=new Settings { ListenIP="",MacIP="",DeviceID=selected.ID,Description=selected.Physical.Description,Key=new byte[0],NetworkEnabled=false };
                 Save(settings);return settings;
             }
@@ -356,11 +426,12 @@ public static partial class ScreenPilotBridge {
         readonly NotifyIcon tray=new NotifyIcon();
         readonly Timer inputTimer=new Timer(),cooldownTimer=new Timer();
         readonly InputScanPlan scanPlan=new InputScanPlan();
-        readonly TabControl tabs=new TabControl { Dock=DockStyle.Fill,Padding=new Point(22,10) };
+        readonly TabControl tabs=new TabControl { Dock=DockStyle.Fill,Padding=new Point(16,10) };
         readonly TabPage usbPage,pairPage,aboutPage;
         readonly Button mac=new Button(),win=new Button(),copy=new Button();
         readonly ToolStripItem trayMac,trayWin;
-        readonly Label state=new Label(),netState=new Label(),deviceState=new Label();
+        readonly StatusLabel state=new StatusLabel(),deviceState=new StatusLabel();
+        readonly Label netState=new Label();
         readonly Label switchHint=new Label(),linkState=new Label();
         readonly LinkLabel pairHint=new LinkLabel();
         readonly ComboBox keyboard=new ComboBox(),mouse=new ComboBox(),mode=new ComboBox();
@@ -369,135 +440,160 @@ public static partial class ScreenPilotBridge {
         long quietUntil=3000,armedAt;
         bool updating,exitRequested,networkRestartRequired,panelReady,localRequest;
         bool monitoring,editingInputs,scanFailed;
-        static FlowLayoutPanel Page(TabControl tabs,string title) {
-            var page=new TabPage(title) { Padding=new Padding(8),BackColor=Color.White };
+        readonly Translations ui=new Translations();
+        FlowLayoutPanel Page(Phrase title) {
+            var page=ui.Caption(new TabPage { Padding=new Padding(8),BackColor=Color.White },title);
             var flow=new FlowLayoutPanel { Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,AutoScroll=true,Padding=new Padding(18) };
             page.Controls.Add(flow);tabs.TabPages.Add(page);return flow;
+        }
+        Label Heading(Phrase title,int size=12,int before=0) {
+            return ui.Caption(new Label { AutoSize=true,MaximumSize=new Size(600,0),Font=new Font("Segoe UI",size,FontStyle.Bold),Margin=new Padding(0,before,8,8) },title);
+        }
+        Button ActionButton(Phrase text,EventHandler handler) {
+            var button=ui.Caption(new Button { AutoSize=true },text);
+            button.Click+=handler;return button;
+        }
+        static FlowLayoutPanel Row(int margin=0) {
+            return new FlowLayoutPanel { AutoSize=true,MaximumSize=new Size(610,0),WrapContents=true,Margin=new Padding(0,0,0,margin) };
         }
         public ControlPanel(Settings s,bool hidden,Icon icon,Bitmap image) {
             settings=s;
             Icon=icon;
-            Text="屏幕管家"; Size=new Size(750,620); MinimumSize=new Size(710,560); Font=new Font("Segoe UI",10); StartPosition=FormStartPosition.CenterScreen;
+            ui.Caption(this,Words.App);
+            Size=new Size(776,654);MinimumSize=new Size(720,580);Font=new Font("Segoe UI",10);StartPosition=FormStartPosition.CenterScreen;
             Controls.Add(tabs);
-            state.Dock=DockStyle.Bottom;state.Height=54;state.Padding=new Padding(20,8,20,8);state.TextAlign=ContentAlignment.MiddleLeft;
-            state.BackColor=Color.FromArgb(237,243,241);state.AutoEllipsis=true;state.AccessibleName="操作状态";Controls.Add(state);
-            var layout=Page(tabs,"显示器");
-            var brand=new FlowLayoutPanel { AutoSize=true,WrapContents=false,Margin=new Padding(0,0,0,18) };
-            brand.Controls.Add(new PictureBox { Image=image,SizeMode=PictureBoxSizeMode.Zoom,Width=44,Height=44,AccessibleName="屏幕管家" });
-            brand.Controls.Add(new Label { Text=String.IsNullOrWhiteSpace(s.Description)?"共享显示器":s.Description,UseMnemonic=false,
-                AutoSize=true,MaximumSize=new Size(540,0),Font=new Font("Segoe UI",18,FontStyle.Bold),Margin=new Padding(12,6,0,0) });
-            layout.Controls.Add(brand);
-            layout.Controls.Add(new Label { Text="本机切换输入源",AutoSize=true,Font=new Font("Segoe UI",12,FontStyle.Bold),Margin=new Padding(0,0,0,8) });
-            var buttons=new FlowLayoutPanel { AutoSize=true,WrapContents=false,Margin=new Padding(0,0,0,6) };
-            mac.Text="切到 Mac · HDMI 1";win.Text="切到 Windows · HDMI 2";
-            mac.AutoSize=win.AutoSize=true;mac.MinimumSize=win.MinimumSize=new Size(218,50);
+            state.Dock=DockStyle.Bottom;state.Height=64;state.Padding=new Padding(20,8,20,8);state.TextAlign=ContentAlignment.MiddleLeft;
+            state.BackColor=Color.FromArgb(237,243,241);state.AutoEllipsis=true;state.UseMnemonic=false;
+            ui.Name(state,Words.Status);Controls.Add(state);
+            var layout=Page(Words.Display);
+            var brand=Row(18);
+            brand.Controls.Add(ui.Name(new PictureBox { Image=image,SizeMode=PictureBoxSizeMode.Zoom,Width=44,Height=44 },Words.App));
+            var displayName=new Label { UseMnemonic=false,AutoSize=true,MaximumSize=new Size(540,0),Font=new Font("Segoe UI",18,FontStyle.Bold),Margin=new Padding(12,6,0,0) };
+            if(String.IsNullOrWhiteSpace(s.Description)) ui.Caption(displayName,Words.SharedDisplay);
+            else displayName.Text=s.Description;
+            brand.Controls.Add(displayName);layout.Controls.Add(brand);
+            layout.Controls.Add(Heading(Words.LocalInput));
+            var buttons=Row(6);
+            ui.Caption(mac,Words.ToMac);ui.Caption(win,Words.ToWindows);
+            mac.AutoSize=win.AutoSize=true;mac.MinimumSize=win.MinimumSize=new Size(242,50);
             mac.Click+=delegate { Request(17,"local-button"); };
             win.Click+=delegate { Request(18,"local-button"); };
             buttons.Controls.Add(mac);buttons.Controls.Add(win);layout.Controls.Add(buttons);
             switchHint.AutoSize=true;switchHint.MaximumSize=new Size(600,0);switchHint.ForeColor=Color.DimGray;
             switchHint.Margin=new Padding(3,0,0,28);layout.Controls.Add(switchHint);
-            layout.Controls.Add(new Label { Text="跨主机联动",AutoSize=true,Font=new Font("Segoe UI",12,FontStyle.Bold),Margin=new Padding(0,0,0,8) });
+            layout.Controls.Add(Heading(Words.Link));
             linkState.AutoSize=true;linkState.MaximumSize=new Size(600,0);layout.Controls.Add(linkState);
-            var shortcuts=new FlowLayoutPanel { AutoSize=true,WrapContents=false,Margin=new Padding(0,8,0,0) };
-            var toPair=new Button { Text="配对与设置",AutoSize=true };
-            var toUSB=new Button { Text="设置 USB 联动",AutoSize=true };
-            toPair.Click+=delegate { tabs.SelectedTab=pairPage; };
-            toUSB.Click+=delegate { tabs.SelectedTab=usbPage; };
-            shortcuts.Controls.Add(toPair);shortcuts.Controls.Add(toUSB);layout.Controls.Add(shortcuts);
-            state.Text="本机可直接切换输入源。关闭窗口后，可从系统托盘重新打开。";
-            layout=Page(tabs,"USB 联动");
+            var shortcuts=Row();shortcuts.Margin=new Padding(0,8,0,0);
+            shortcuts.Controls.Add(ActionButton(Words.PairSettings,delegate { tabs.SelectedTab=pairPage; }));
+            shortcuts.Controls.Add(ActionButton(Words.UsbSetup,delegate { tabs.SelectedTab=usbPage; }));
+            layout.Controls.Add(shortcuts);
+            state.Message=Words.Ready;ui.Bind(state.RefreshLanguage);
+
+            layout=Page(Words.Usb);
             usbPage=(TabPage)layout.Parent;
-            var usbHeading=new FlowLayoutPanel { AutoSize=true,WrapContents=false,Margin=new Padding(0,0,0,12) };
-            usbHeading.Controls.Add(new Label { Text="USB 自动切换",AutoSize=true,Font=new Font("Segoe UI",15,FontStyle.Bold),Margin=new Padding(0,4,8,0) });
-            var usbInfo=new Button { Text="联动说明",AutoSize=true,AccessibleName="USB 自动切换说明" };
-            usbInfo.Click+=delegate { MessageBox.Show(this,"两台电脑需要完成局域网配对并启用自动切换。接入 Windows 后由 Mac 请求切到 HDMI 2。启动或拔出不会切屏；只检测设备连接，不读取按键内容。","USB 自动切换",MessageBoxButtons.OK,MessageBoxIcon.Information); };
-            var refresh=new Button { Text="刷新接口",AutoSize=true };
-            refresh.Click+=delegate { ConfigureInputs(true); };
-            usbHeading.Controls.Add(usbInfo);usbHeading.Controls.Add(refresh);layout.Controls.Add(usbHeading);
+            var usbHeading=Row(12);
+            usbHeading.Controls.Add(Heading(Words.UsbAuto,15,4));
+            var usbInfo=ActionButton(Words.UsbHelp,delegate {
+                MessageBox.Show(this,Words.UsbDetails,Words.UsbAuto,MessageBoxButtons.OK,MessageBoxIcon.Information);
+            });
+            usbHeading.Controls.Add(ui.Name(usbInfo,Words.UsbHelpName));
+            usbHeading.Controls.Add(ActionButton(Words.Refresh,delegate { ConfigureInputs(true); }));
+            layout.Controls.Add(usbHeading);
             pairHint.AutoSize=true;pairHint.MaximumSize=new Size(600,0);pairHint.Margin=new Padding(3,0,0,12);
             pairHint.LinkClicked+=delegate { tabs.SelectedTab=pairPage; };layout.Controls.Add(pairHint);
-            keyboard.DropDownStyle=mouse.DropDownStyle=mode.DropDownStyle=ComboBoxStyle.DropDownList; keyboard.Width=mouse.Width=600; mode.Width=240;
-            keyboard.AccessibleName="共享键盘接口";mouse.AccessibleName="共享鼠标接口";mode.AccessibleName="触发条件";
-            layout.Controls.Add(new Label { Text="共享键盘接口",AutoSize=true });layout.Controls.Add(keyboard);
-            layout.Controls.Add(new Label { Text="共享鼠标接口",AutoSize=true });layout.Controls.Add(mouse);
-            mode.Items.AddRange(new object[]{"键盘接入","鼠标接入","任一接入","两者都接入"});
-            mode.SelectedIndex=TriggerIndex(s.TriggerMode);
-            layout.Controls.Add(new Label { Text="触发条件",AutoSize=true });layout.Controls.Add(mode);
-            automatic.Text="启用自动切换";automatic.AutoSize=true;automatic.Checked=s.AutoEnabled;automatic.Margin=new Padding(0,12,0,8);layout.Controls.Add(automatic);
-            deviceState.Text="正在查找接口…";deviceState.AutoSize=true;deviceState.MaximumSize=new Size(620,0);layout.Controls.Add(deviceState);
-            layout=Page(tabs,"配对与设置");
+            keyboard.DropDownStyle=mouse.DropDownStyle=mode.DropDownStyle=ComboBoxStyle.DropDownList;
+            keyboard.Width=mouse.Width=600;mode.Width=280;
+            layout.Controls.Add(ui.Caption(new Label { AutoSize=true },Words.Keyboard));
+            layout.Controls.Add(ui.Name(keyboard,Words.Keyboard));
+            layout.Controls.Add(ui.Caption(new Label { AutoSize=true },Words.Mouse));
+            layout.Controls.Add(ui.Name(mouse,Words.Mouse));
+            layout.Controls.Add(ui.Caption(new Label { AutoSize=true },Words.Trigger));
+            layout.Controls.Add(ui.Name(mode,Words.Trigger));
+            automatic.AutoSize=true;automatic.Checked=s.AutoEnabled;automatic.Margin=new Padding(0,12,0,8);
+            layout.Controls.Add(ui.Caption(automatic,Words.EnableAuto));
+            deviceState.Message=Words.Searching;deviceState.AutoSize=true;deviceState.MaximumSize=new Size(600,0);
+            layout.Controls.Add(deviceState);
+            ui.Bind(RefreshInputLabels);
+
+            layout=Page(Words.PairSettings);
             pairPage=(TabPage)layout.Parent;
-            layout.Controls.Add(new Label { Text="Windows 与 Mac 配对",AutoSize=true,Font=new Font("Segoe UI",15,FontStyle.Bold),Margin=new Padding(0,0,0,12) });
-            var tools=new FlowLayoutPanel { AutoSize=true,WrapContents=false,Margin=new Padding(0,0,0,12) };
-            var networkSetup=new Button { Text="配置网络配对…",AutoSize=true };
-            networkSetup.Click+=delegate {
+            layout.Controls.Add(ui.LanguageRow(this));
+            layout.Controls.Add(Heading(Words.PairTitle,15));
+            var tools=Row(8);
+            tools.Controls.Add(ActionButton(Words.PairButton,delegate {
                 try {
                     if(!SetupNetworkWindow(settings)) return;
                     networkRestartRequired=true;ResetArrival();
                     UpdatePanel();
-                    state.Text="配对已保存。请从托盘退出并重新打开程序，再复制配对码。";
-                } catch(Exception ex) { state.Text=ex.Message; }
-            };
-            tools.Controls.Add(networkSetup);
-            copy.Text="复制网络配对码";copy.AutoSize=true;copy.Enabled=false;
+                    state.Message=Words.PairSaved;
+                } catch(Exception ex) { state.Message=Words.PairOpenError.With(ex.GetType().Name); }
+            }));
+            ui.Caption(copy,Words.Copy);copy.AutoSize=true;copy.Enabled=false;
             copy.Click+=delegate {
                 if(!CanCopyPairingCode()) { UpdatePanel();return; }
                 try {
                     Clipboard.SetText("SP1|"+(ActiveListenIP??s.ListenIP)+"|"+Port+"|"+Convert.ToBase64String(s.Key));
-                    state.Text="配对码已复制，仅粘贴到你自己的 Mac 软件。";
-                } catch(ExternalException) { state.Text="剪贴板正忙，请稍后重试。"; }
+                    state.Message=Words.Copied;
+                } catch(ExternalException) { state.Message=Words.ClipboardBusy; }
             };
-            tools.Controls.Add(copy);
-            layout.Controls.Add(tools);
-            netState.AutoSize=true;netState.MaximumSize=new Size(620,0);netState.Margin=new Padding(0,0,0,20);layout.Controls.Add(netState);
-            layout.Controls.Add(new Label { Text="应用",AutoSize=true,Font=new Font("Segoe UI",12,FontStyle.Bold),Margin=new Padding(0,0,0,8) });
-            var manage=new FlowLayoutPanel { AutoSize=true,MaximumSize=new Size(610,0) };
-            var startup=new Button { Text="设置开机启动…",AutoSize=true };startup.Click+=delegate { try {
-                if(MessageBox.Show(this,"将安装程序、创建桌面入口并为当前用户启用开机启动。已有程序文件或同名入口可能被覆盖；设置与日志会保留。","设置开机启动？",MessageBoxButtons.YesNo,MessageBoxIcon.Information,MessageBoxDefaultButton.Button2)!=DialogResult.Yes) return;
-                SetStartup(true);state.Text="已设置开机启动。";
-            } catch(Exception ex) { state.Text=ex.Message;Log("startup_error",ex.GetType().Name); } };manage.Controls.Add(startup);
-            var stopStartup=new Button { Text="取消开机启动",AutoSize=true };stopStartup.Click+=delegate { try { SetStartup(false);state.Text="已取消开机启动。"; } catch(Exception ex) { state.Text=ex.Message; } };manage.Controls.Add(stopStartup);
-            var install=new Button { Text="安装到本机并创建桌面入口…",AutoSize=true };install.Click+=delegate { try {
-                string installed=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"ScreenPilotBridge","ScreenPilotBridge.exe");
-                string shortcut=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),"屏幕管家.lnk");
-                if((File.Exists(installed)||File.Exists(shortcut)) && MessageBox.Show(this,"安装可能覆盖已有程序文件和桌面入口；设置与日志会保留。","安装屏幕管家？",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes) return;
-                InstallLocal();state.Text="安装完成。请从系统托盘退出，再从桌面的“屏幕管家”打开。";
-            } catch(Exception ex) { state.Text=ex.Message; } };manage.Controls.Add(install);layout.Controls.Add(manage);
-            layout.Controls.Add(new Label { Text="诊断",AutoSize=true,Font=new Font("Segoe UI",12,FontStyle.Bold),Margin=new Padding(0,20,0,8) });
-            var diagnosticActions=new FlowLayoutPanel { AutoSize=true,WrapContents=false };
-            var logs=new Button { Text="导出本机日志…",AutoSize=true };
+            tools.Controls.Add(copy);layout.Controls.Add(tools);
+            netState.AutoSize=true;netState.MaximumSize=new Size(600,0);netState.Margin=new Padding(0,0,0,16);
+            layout.Controls.Add(netState);
+            layout.Controls.Add(Heading(Words.Application));
+            var manage=Row();
+            manage.Controls.Add(ActionButton(Words.Startup,delegate {
+                if(!Confirm(this,Words.ConfirmStartup,Words.StartupDetails)) return;
+                try { SetStartup(true);state.Message=Words.StartupOn; }
+                catch(UserMessage ex) { state.Message=ex.Text; }
+                catch(Exception ex) { state.Message=Words.StartupFailure.With(ex.GetType().Name);Log("startup_error",ex.GetType().Name); }
+            }));
+            manage.Controls.Add(ActionButton(Words.StopStartup,delegate {
+                try { SetStartup(false);state.Message=Words.StartupOff; }
+                catch(Exception ex) { state.Message=Words.StartupFailure.With(ex.GetType().Name); }
+            }));
+            manage.Controls.Add(ActionButton(Words.Install,delegate {
+                try {
+                    string shortcut=DesktopShortcut();
+                    if((File.Exists(InstalledApp)||File.Exists(shortcut)) && !Confirm(this,Words.InstallTitle,Words.InstallDetails)) return;
+                    InstallLocal();state.Message=Words.Installed.With(Path.GetFileNameWithoutExtension(shortcut));
+                } catch(UserMessage ex) { state.Message=ex.Text; }
+                catch(Exception ex) { state.Message=Words.InstallFailure.With(ex.GetType().Name); }
+            }));
+            layout.Controls.Add(manage);
+            layout.Controls.Add(Heading(Words.Diagnostics,12,16));
+            var diagnosticActions=Row();
+            var logs=ui.Caption(new Button { AutoSize=true },Words.Export);
             logs.Click+=async delegate { await Export(logs); };diagnosticActions.Controls.Add(logs);
-            var diagnostics=new Button { Text="网络诊断并保存报告…",AutoSize=true };
-            diagnostics.Click+=delegate {
+            diagnosticActions.Controls.Add(ActionButton(Words.NetworkReport,delegate {
                 try {
                     var path=Path.Combine(Path.GetDirectoryName(System.Reflection.Assembly.GetExecutingAssembly().Location),"Network-Diagnostics.cmd");
-                    if(!File.Exists(path)) { state.Text="请从新版完整压缩包运行 Network-Diagnostics.cmd，报告保存在桌面。";return; }
+                    if(!File.Exists(path)) { state.Message=Words.NoDiagnosticTool;return; }
                     using(Process.Start(new ProcessStartInfo(path) { UseShellExecute=true })) { }
-                } catch(Exception ex) { state.Text=ex.Message; }
-            };
-            diagnosticActions.Controls.Add(diagnostics);layout.Controls.Add(diagnosticActions);
-            layout.Controls.Add(new Label { Text="网络诊断会测试与 Microsoft 的连接，报告保存在桌面。\n日志和报告可能包含网络地址，分享前请检查。",
-                AutoSize=true,MaximumSize=new Size(600,0),ForeColor=Color.DimGray,Margin=new Padding(3,6,0,0) });
-            layout=Page(tabs,"关于");
+                } catch(Exception ex) { state.Message=Words.DiagnosticFailure.With(ex.GetType().Name); }
+            }));
+            layout.Controls.Add(diagnosticActions);
+            layout.Controls.Add(ui.Caption(new Label { AutoSize=true,MaximumSize=new Size(600,0),ForeColor=Color.DimGray,Margin=new Padding(3,6,0,0) },Words.ReportHelp));
+            layout=Page(Words.About);
             aboutPage=(TabPage)layout.Parent;
-            PopulateAbout(layout);
-            // Rebinding after discovery must not count as an edit.
-            keyboard.SelectedIndexChanged+=Changed;mouse.SelectedIndexChanged+=Changed;
-            mode.SelectedIndexChanged+=Changed;automatic.CheckedChanged+=Changed;
+            PopulateAbout(layout,ui);
+            // A picker refresh, including a language change, is not a settings edit.
+            keyboard.SelectionChangeCommitted+=Changed;mouse.SelectionChangeCommitted+=Changed;
+            mode.SelectionChangeCommitted+=Changed;automatic.CheckedChanged+=Changed;
             keyboard.Enabled=mouse.Enabled=mode.Enabled=false;
             automatic.Enabled=s.AutoEnabled;
-            tray.Icon=Icon;tray.Text="屏幕管家";tray.Visible=true;
+            tray.Icon=Icon;ui.Bind(delegate { tray.Text=Words.App; });tray.Visible=true;
             var menu=new ContextMenuStrip();
-            menu.Items.Add("打开屏幕管家",null,delegate { ShowPanel(); });
+            ui.Menu(menu,Words.Open,delegate { ShowPanel(); });
             menu.Items.Add(new ToolStripSeparator());
-            trayMac=menu.Items.Add(mac.Text,null,delegate { Request(17,"tray"); });
-            trayWin=menu.Items.Add(win.Text,null,delegate { Request(18,"tray"); });
+            trayMac=ui.Menu(menu,Words.ToMac,delegate { Request(17,"tray"); });
+            trayWin=ui.Menu(menu,Words.ToWindows,delegate { Request(18,"tray"); });
             menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add("USB 联动…",null,delegate { ShowPanel(usbPage); });
-            menu.Items.Add("配对与设置…",null,delegate { ShowPanel(pairPage); });
-            menu.Items.Add("关于屏幕管家",null,delegate { ShowPanel(aboutPage); });
+            ui.Menu(menu,Words.TrayUsb,delegate { ShowPanel(usbPage); });
+            ui.Menu(menu,Words.TrayPairing,delegate { ShowPanel(pairPage); });
+            ui.Menu(menu,Words.TrayAbout,delegate { ShowPanel(aboutPage); });
             menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add("退出",null,delegate { exitRequested=true;Close(); });
+            ui.Menu(menu,Words.Exit,delegate { exitRequested=true;Close(); });
+            ui.Bind(UpdatePanel);
             menu.Opening+=delegate { UpdateSwitchActions(); };
             tray.ContextMenuStrip=menu;tray.DoubleClick+=delegate { ShowPanel(); };
             inputTimer.Tick+=delegate { ScanInputs(); };
@@ -514,7 +610,7 @@ public static partial class ScreenPilotBridge {
             FormClosing+=delegate(object sender,FormClosingEventArgs e) { if(!exitRequested && e.CloseReason==CloseReason.UserClosing) { e.Cancel=true;Hide(); } };
             FormClosed+=delegate {
                 panelReady=false;
-                PanelChanged-=QueuePanelUpdate;
+                PanelChanged-=QueuePanelUpdate;ui.Dispose();
                 inputTimer.Dispose();cooldownTimer.Dispose();tray.Dispose();menu.Dispose();
             };
         }
@@ -536,15 +632,15 @@ public static partial class ScreenPilotBridge {
         void UpdatePanel() {
             if(!panelReady) return;
             copy.Enabled=CanCopyPairingCode();
-            string issue=networkRestartRequired ? "配对已更改，请从托盘退出并重新打开程序"
-                : ForceLocalOnly ? "本次仅本机控制，正常启动后可使用配对"
-                : !settings.NetworkEnabled ? "尚未配置网络配对"
+            Phrase issue=networkRestartRequired ? Words.Restart
+                : ForceLocalOnly ? Words.LocalOnly
+                : !settings.NetworkEnabled ? Words.Unpaired
                 : ActiveListenIP==null ? NetworkStatus : null;
             netState.Text=issue??NetworkStatus;
             pairHint.Visible=issue!=null;
-            pairHint.Text=issue==null?"":issue+" · 查看配对设置";
-            linkState.Text=(issue??"Windows 网络服务已开启")+"  ·  USB 联动"+
-                (!settings.AutoEnabled?"已关闭":issue!=null?"已暂停":"已开启");
+            pairHint.Text=issue==null?"":Words.ViewPairing.With(issue).ToString();
+            linkState.Text=(issue??Words.NetworkReady).ToString()+"  ·  "+
+                (!settings.AutoEnabled?Words.UsbOff:issue!=null?Words.UsbPaused:Words.UsbOn).ToString();
             if(monitoring!=CanAutomate || editingInputs!=ShowingInputs) ConfigureInputs(false);
             UpdateSwitchActions();
         }
@@ -553,7 +649,7 @@ public static partial class ScreenPilotBridge {
             int remaining;
             bool busy=switches.IsRunning(switchClock.ElapsedMilliseconds,out remaining) || localRequest;
             mac.Enabled=win.Enabled=trayMac.Enabled=trayWin.Enabled=!busy && remaining<=0;
-            switchHint.Text=busy ? "正在发送输入源命令…" : remaining>0 ? "两次切换需间隔 5 秒" : "切换后若无信号，请用显示器按键切回。";
+            switchHint.Text=busy ? Words.Busy : remaining>0 ? Words.Cooldown : Words.Recover;
             cooldownTimer.Stop();
             if(!busy && remaining>0) {
                 cooldownTimer.Interval=remaining;
@@ -562,35 +658,52 @@ public static partial class ScreenPilotBridge {
         }
         void Request(int value,string source) {
             if(source=="usb-local") {
-                if(networkRestartRequired) { state.Text="配对已更改；重新打开程序后才能自动切换。";return; }
-                if(!CanAutomate) { state.Text="USB 联动需要启用网络配对，未发送切屏命令。";return; }
+                if(networkRestartRequired) { state.Message=Words.UsbNeedsRestart;return; }
+                if(!CanAutomate) { state.Message=Words.UsbNoPair;return; }
                 lock(ArrivalLock) { ArrivalID=Guid.NewGuid().ToString("N");ArrivalTime=Now(); }
-                state.Text="已记录接入，等待配对 Mac 通过局域网切到 HDMI 2。";
+                state.Message=Words.UsbArrival;
                 Log("usb_lan_arrival","input=18; waiting for paired Mac");return;
             }
             if(localRequest) return;
             localRequest=true;UpdateSwitchActions();
             string host=value==17?"Mac · HDMI 1":"Windows · HDMI 2";
-            state.Text="正在请求切到 "+host+"…";
+            state.Message=Words.Sending.With(host);
             System.Threading.ThreadPool.QueueUserWorkItem(delegate {
-                string result;
+                Phrase result;
                 bool ok=ExecuteWorker(value,source,out result);
-                string message=ok?"已发送切到 "+host+" 的命令，请确认画面。":result;
+                Phrase message=ok?Words.Sent.With(host):result;
                 try {
                     BeginInvoke((Action)delegate {
                         if(!panelReady) return;
-                        localRequest=false;UpdateSwitchActions();state.Text=message;
+                        localRequest=false;UpdateSwitchActions();state.Message=message;
                         if(!ok && source=="tray" && (!Visible || WindowState==FormWindowState.Minimized))
-                            tray.ShowBalloonTip(4000,"屏幕管家",message,ToolTipIcon.Warning);
+                            tray.ShowBalloonTip(4000,Words.App,message,ToolTipIcon.Warning);
                     });
                 } catch(InvalidOperationException) { /* Window already closed. */ }
             });
         }
+        void RefreshInputLabels() {
+            bool prior=updating;
+            updating=true;
+            mode.BeginUpdate();
+            try {
+                int selected=mode.SelectedIndex;
+                mode.Items.Clear();
+                mode.Items.AddRange(new object[] { Words.KeyboardArrives.ToString(),Words.MouseArrives.ToString(),
+                    Words.EitherArrives.ToString(),Words.BothArrive.ToString() });
+                mode.SelectedIndex=selected>=0?selected:TriggerIndex(settings.TriggerMode);
+                if(pickerDevices!=null) {
+                    SetItems(keyboard,pickerDevices,true,settings.KeyboardID);
+                    SetItems(mouse,pickerDevices,false,settings.MouseID);
+                }
+                deviceState.RefreshLanguage();
+            } finally { mode.EndUpdate();updating=prior; }
+        }
         void SetItems(ComboBox box,List<InputDevice> devices,bool isKeyboard,string selected) {
-            var pairs=new List<KeyValuePair<string,string>>();pairs.Add(new KeyValuePair<string,string>("","不监控"));
+            var pairs=new List<KeyValuePair<string,string>>();pairs.Add(new KeyValuePair<string,string>("",Words.NoMonitoring));
             bool found=String.IsNullOrEmpty(selected);
             foreach(var d in devices) if(d.Keyboard==isKeyboard) { pairs.Add(new KeyValuePair<string,string>(d.ID,d.Label)); if(d.ID==selected) found=true; }
-            if(!found) pairs.Add(new KeyValuePair<string,string>(selected,"已选接口当前未连接"));
+            if(!found) pairs.Add(new KeyValuePair<string,string>(selected,Words.MissingInterface));
             box.BeginUpdate();
             try { box.DisplayMember="Value";box.ValueMember="Key";box.DataSource=pairs;box.SelectedValue=selected; }
             finally { box.EndUpdate(); }
@@ -598,8 +711,8 @@ public static partial class ScreenPilotBridge {
         static int TriggerIndex(string trigger) {
             return trigger=="keyboard"?0:trigger=="mouse"?1:trigger=="both"?3:2;
         }
-        static string Presence(string id,bool present) {
-            return String.IsNullOrEmpty(id)?"未选择":present?"已连接":"未连接";
+        static Phrase Presence(string id,bool present) {
+            return String.IsNullOrEmpty(id)?Words.Unselected:present?Words.Connected:Words.Disconnected;
         }
         void DisplayInputs(List<InputDevice> devices,bool k,bool m) {
             if(devices!=pickerDevices) {
@@ -612,7 +725,7 @@ public static partial class ScreenPilotBridge {
                 Log("usb_inventory","interfaces="+devices.Count);
             }
             keyboard.Enabled=mouse.Enabled=mode.Enabled=automatic.Enabled=true;
-            deviceState.Text="键盘："+Presence(settings.KeyboardID,k)+"   鼠标："+Presence(settings.MouseID,m);
+            deviceState.Message=Words.DeviceStatus.With(Presence(settings.KeyboardID,k),Presence(settings.MouseID,m));
         }
         void Changed(object sender,EventArgs e) {
             if(updating) return;
@@ -634,13 +747,13 @@ public static partial class ScreenPilotBridge {
                 if(keyboard.DataSource!=null) keyboard.SelectedValue=previousKeyboard;
                 if(mouse.DataSource!=null) mouse.SelectedValue=previousMouse;
                 mode.SelectedIndex=TriggerIndex(previousMode);automatic.Checked=previousAuto;
-                state.Text="USB 设置保存失败，已保留原设置。请检查配置文件的写入权限。";
+                state.Message=Words.UsbSaveError;
                 return;
             } finally { updating=false; }
             gate.Reset();ResetArrival();ConfigureInputs(true);UpdatePanel();
-            state.Text=missing?"请先选择符合触发条件的共享接口，自动切换已关闭。"
-                : !settings.AutoEnabled?"USB 设置已保存，自动切换已关闭。"
-                : pairHint.Visible?"USB 设置已保存，网络配对可用后才能自动切换。":"USB 设置已保存，等待下次接入。";
+            state.Message=missing?Words.UsbNeedsDevice
+                : !settings.AutoEnabled?Words.UsbSavedOff
+                : pairHint.Visible?Words.UsbNeedsNetwork:Words.UsbReady;
             Log("usb_settings","enabled="+settings.AutoEnabled+" mode="+settings.TriggerMode);
         }
         bool ShowingInputs {
@@ -717,34 +830,35 @@ public static partial class ScreenPilotBridge {
                 // before discarding the old baseline and backing off.
                 retry=!scanFailed;scanFailed=true;
                 if(!retry) gate.Reset();
-                deviceState.Text=retry?"接口正在变化，正在重试…":"检测失败，请刷新接口。("+ex.GetType().Name+")";
+                deviceState.Message=retry?Words.RetryScan:Words.ScanFailure.With(ex.GetType().Name);
             } finally {
                 scanPlan.Finish(clock.ElapsedMilliseconds,gate.Pending || retry,baselineAt);
                 if(panelReady) ArmInputTimer();
             }
         }
-        static void DiagnosticHeader(TextWriter writer) {
-            writer.WriteLine("ScreenPilot "+ScreenPilotBridge.ProductVersion+"; startup registration never sends a display command.");
+        static void DiagnosticHeader(TextWriter writer,bool chinese) {
+            writer.WriteLine(Words.Header.With(ScreenPilotBridge.ProductVersion).In(chinese));
             using(var key=Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run"))
-                writer.WriteLine("StartupRegistered="+(key!=null && key.GetValue("ScreenPilotBridge")!=null));
+                writer.WriteLine(Words.StartRegistered.In(chinese)+"="+(key!=null && key.GetValue("ScreenPilotBridge")!=null?Words.Yes:Words.No).In(chinese));
             var processes=Process.GetProcessesByName("ScreenPilotBridge");
             try {
-                foreach(var p in processes) writer.WriteLine("Process PID="+p.Id+" (workers can temporarily add a second process)");
+                foreach(var p in processes) writer.WriteLine(Words.Process.With(p.Id).In(chinese));
             } finally { foreach(var p in processes) p.Dispose(); }
         }
         async Task Export(Button button) {
             string destination;
-            using(var dialog=new SaveFileDialog { FileName="ScreenPilot-diagnostics.txt",Filter="文本文件|*.txt" }) {
+            using(var dialog=new SaveFileDialog { FileName="ScreenPilot-diagnostics.txt",Title=Words.Export,Filter=Words.TextFile.ToString()+"|*.txt" }) {
                 if(dialog.ShowDialog(this)!=DialogResult.OK) return;
                 destination=dialog.FileName;
             }
             button.Enabled=false;
-            state.Text="正在导出本机日志…";
+            state.Message=Words.Exporting;
             try {
-                await Task.Run(() => ExportReport(ConfigDir,destination,DiagnosticHeader));
-                if(panelReady) state.Text="本机日志已导出。分享前请检查网络地址和设备信息。";
+                bool chinese=AppLanguage.Chinese;
+                await Task.Run(() => ExportReport(ConfigDir,destination,w=>DiagnosticHeader(w,chinese)));
+                if(panelReady) state.Message=Words.Exported;
             } catch(Exception ex) {
-                if(panelReady) state.Text="日志导出失败，请检查保存位置和可用空间。("+ex.GetType().Name+")";
+                if(panelReady) state.Message=Words.ExportFailure.With(ex.GetType().Name);
             } finally {
                 if(panelReady) button.Enabled=true;
             }

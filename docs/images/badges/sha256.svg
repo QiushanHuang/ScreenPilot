@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="114" height="32" viewBox="0 0 114 32" role="img" aria-label="SHA-256">
+  <title>SHA-256</title>
+  <rect x=".5" y=".5" width="113" height="31" rx="8" fill="#eef6f4" stroke="#c5dbd5"/>
+  <g transform="translate(10,7) scale(.9)" fill="none" stroke="#08725e" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 2 3 5v4c0 4.4 3.7 7.5 7 9 3.3-1.5 7-4.6 7-9V5Z"/><path d="m7 10 2 2 4-4"/></g>
+  <text x="68.5" y="21" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Arial,PingFang SC,Microsoft YaHei,sans-serif" font-weight="600" font-size="13" text-anchor="middle" fill="#143e39">SHA-256</text>
+</svg>

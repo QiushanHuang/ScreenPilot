@@ -5,6 +5,7 @@ struct DisplayRow: View {
     @ObservedObject var display: DisplayModel
     @ObservedObject var store: DisplayStore
     let narrow: Bool
+    var tightControls = false
     @State private var renaming = false
     @State private var draft = ""
     @State private var showTuning = false
@@ -22,7 +23,7 @@ struct DisplayRow: View {
                 }
             } else {
                 HStack(spacing: 15) {
-                    identity.frame(width: 196, alignment: .leading)
+                    identity.frame(width: L10n.isEnglish ? 205 : 196, alignment: .leading)
                     controls.frame(maxWidth: .infinity)
                     actions.fixedSize()
                 }
@@ -30,7 +31,7 @@ struct DisplayRow: View {
             if store.isShared(display) {
                 Divider()
                 HStack {
-                    Label("主机切换", systemImage: "arrow.left.arrow.right")
+                    Label(L("Switch Hosts", "主机切换"), systemImage: "arrow.left.arrow.right")
                         .font(.callout.weight(.medium)).foregroundStyle(AppPalette.secondary)
                     Spacer()
                     HostButtons(store: store, display: display, bridge: store.windowsBridge)
@@ -43,14 +44,16 @@ struct DisplayRow: View {
         }
         .sheet(isPresented: $renaming) {
             VStack(alignment: .leading, spacing: 16) {
-                Text("重命名屏幕 \(display.number)").font(.title2.bold())
-                TextField(display.systemName, text: $draft)
-                    .textFieldStyle(.roundedBorder).accessibilityLabel("屏幕名称")
-                Text("留空将使用系统名称「\(display.systemName)」").font(.callout).foregroundStyle(AppPalette.secondary)
+                Text(L("Rename Display \(display.number)", "重命名屏幕 \(display.number)")).font(.title2.bold())
+                TextField(display.defaultName, text: $draft)
+                    .textFieldStyle(.roundedBorder).accessibilityLabel(L("Display name", "屏幕名称"))
+                Text(L("Leave blank to use “\(display.defaultName)”.", "留空将使用系统名称「\(display.defaultName)」")).font(
+                    .callout
+                ).foregroundStyle(AppPalette.secondary)
                 HStack {
                     Spacer()
-                    Button("取消") { renaming = false }.keyboardShortcut(.cancelAction)
-                    Button("保存") {
+                    Button(L("Cancel", "取消")) { renaming = false }.keyboardShortcut(.cancelAction)
+                    Button(L("Save", "保存")) {
                         display.alias = draft.trimmingCharacters(in: .whitespacesAndNewlines)
                         display.saveName()
                         renaming = false
@@ -63,7 +66,7 @@ struct DisplayRow: View {
     }
 
     private var identity: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: L10n.isEnglish ? 8 : 12) {
             Text("\(display.number)")
                 .font(.system(size: 19, weight: .semibold, design: .rounded))
                 .foregroundStyle(display.isDisconnected ? AppPalette.secondary : AppPalette.accent)
@@ -72,13 +75,13 @@ struct DisplayRow: View {
                     display.isDisconnected ? AppPalette.canvas : AppPalette.tint,
                     in: RoundedRectangle(cornerRadius: 11, style: .continuous)
                 )
-                .accessibilityLabel("屏幕 \(display.number)")
+                .accessibilityLabel(L("Display \(display.number)", "屏幕 \(display.number)"))
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 6) {
                     Text(display.title).font(.system(size: 15, weight: .semibold))
-                        .lineLimit(1).truncationMode(.middle).help(display.title)
+                        .lineLimit(1).minimumScaleFactor(0.84).truncationMode(.middle).help(display.title)
                     if display.isMain {
-                        Text("主屏").font(.system(size: 10, weight: .medium))
+                        Text(L("Main", "主屏")).font(.system(size: 10, weight: .medium))
                             .padding(.horizontal, 5).padding(.vertical, 2)
                             .background(AppPalette.tint, in: Capsule()).foregroundStyle(AppPalette.accent).fixedSize()
                     }
@@ -92,16 +95,16 @@ struct DisplayRow: View {
 
     @ViewBuilder private var controls: some View {
         if display.isDisconnected {
-            Label("已停止 Mac 输出", systemImage: "display.trianglebadge.exclamationmark")
+            Label(L("Mac output stopped", "已停止 Mac 输出"), systemImage: "display.trianglebadge.exclamationmark")
                 .font(.callout.weight(.medium)).foregroundStyle(AppPalette.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
         } else if display.shade.blackedOut {
             HStack {
                 if let deadline = display.blackoutDeadline {
                     Countdown(deadline: deadline)
-                    Button("保持黑屏") { store.keepBlackout(display) }
+                    Button(L("Keep Blackout", "保持黑屏")) { store.keepBlackout(display) }
                 } else {
-                    Label("已黑屏，点击屏幕可恢复", systemImage: "moon.fill")
+                    Label(L("Click the black screen to restore it.", "已黑屏，点击屏幕可恢复"), systemImage: "moon.fill")
                 }
                 Spacer(minLength: 0)
             }
@@ -118,7 +121,7 @@ struct DisplayRow: View {
                 if !display.tuning.brightness.enabled && !(store.controls.showVolume && display.available(.volume))
                     && !(store.controls.showContrast && display.available(.contrast))
                 {
-                    Button("设置显示器控制…") { showTuning = true }.buttonStyle(.link)
+                    Button(L("Configure Controls…", "设置显示器控制…")) { showTuning = true }.buttonStyle(.link)
                 }
             }
         }
@@ -127,31 +130,48 @@ struct DisplayRow: View {
     private var actions: some View {
         HStack(spacing: 8) {
             if display.isDisconnected {
-                Button("恢复输出") { Task { _ = await store.restoreDisconnected(display) } }
+                Button(L("Reconnect", "恢复输出")) { Task { _ = await store.restoreDisconnected(display) } }
                     .buttonStyle(.borderedProminent)
-                    .accessibilityLabel("恢复 \(display.title) 的输出")
+                    .accessibilityLabel(L("Reconnect \(display.title)", "恢复 \(display.title) 的输出"))
                     .disabled(store.connectionBusy || store.hostSwitchBusy || store.scanning)
             } else {
                 Button {
                     store.blackout(display)
                 } label: {
-                    Label(
-                        display.shade.blackedOut ? "恢复画面" : "黑屏",
-                        systemImage: display.shade.blackedOut ? "sun.max" : "moon")
+                    if tightControls {
+                        Image(systemName: display.shade.blackedOut ? "sun.max" : "moon")
+                    } else {
+                        Label(
+                            display.shade.blackedOut ? L("Show", "恢复画面") : L("Blackout", "黑屏"),
+                            systemImage: display.shade.blackedOut ? "sun.max" : "moon")
+                    }
                 }
                 .accessibilityIdentifier("display.\(display.number).blackout")
-                .accessibilityLabel("\(display.shade.blackedOut ? "恢复画面" : "黑屏")，\(display.title)")
-                .help(display.shade.blackedOut ? "恢复画面，保留先前调暗程度" : "保留桌面与背光，先预览 12 秒。点击黑屏可恢复。")
+                .accessibilityLabel(
+                    (display.shade.blackedOut ? L("Restore picture on ", "恢复画面，") : L("Black out ", "黑屏，"))
+                        + display.title
+                )
+                .help(
+                    display.shade.blackedOut
+                        ? L("Show the picture at its previous level.", "恢复画面，保留先前调暗程度")
+                        : L(
+                            "Keep the desktop and backlight. Preview for 12 seconds. Click the black screen to restore it.",
+                            "保留桌面与背光，先预览 12 秒。点击黑屏可恢复。")
+                )
                 .disabled(!display.shade.blackedOut && (store.scanning || store.connectionBusy))
                 if store.displays.count > 1 {
-                    Button("停止输出") { Task { await store.disconnect(display) } }
-                        .accessibilityLabel("停止 \(display.title) 的 Mac 输出")
+                    Button(L("Stop Output", "停止输出")) { Task { await store.disconnect(display) } }
+                        .accessibilityLabel(L("Stop Mac output to \(display.title)", "停止 \(display.title) 的 Mac 输出"))
                         .help(
                             !store.supportsDisconnect(display)
-                                ? "无法确认显示器身份，可用黑屏保留桌面"
+                                ? L(
+                                    "Can’t confirm the display’s identity. Use Blackout to keep the desktop.",
+                                    "无法确认显示器身份，可用黑屏保留桌面")
                                 : store.liveKeys.count <= 1
-                                    ? "需保留最后一块正在输出的屏幕"
-                                    : "可能重新排列桌面。\(store.outputRecovery.automaticallyRestores ? "15 秒后恢复" : "需手动恢复")。"
+                                    ? L("Keep at least one display active.", "需保留最后一块正在输出的屏幕")
+                                    : (store.outputRecovery.automaticallyRestores
+                                        ? L("Windows may move. Restores in 15 seconds.", "可能重新排列桌面。15 秒后恢复。")
+                                        : L("Windows may move. Restore manually.", "可能重新排列桌面。需手动恢复。"))
                         )
                         .disabled(
                             !store.supportsDisconnect(display) || store.outputBusy || display.busy
@@ -159,9 +179,9 @@ struct DisplayRow: View {
                 }
             }
             Menu {
-                Button("显示器控制…") { showTuning = true }
+                Button(L("Display Controls…", "显示器控制…")) { showTuning = true }
                     .disabled(display.isDisconnected)
-                Button("重命名…") {
+                Button(L("Rename…", "重命名…")) {
                     draft = display.alias
                     renaming = true
                 }
@@ -169,15 +189,17 @@ struct DisplayRow: View {
                     Divider()
                     Group {
                         if display.inputSupported {
-                            Menu("切换输入源") {
+                            Menu(L("Switch Input", "切换输入源")) {
                                 ForEach([17, 18, 15, 16, 27], id: \.self) { value in
                                     Button(inputName(value) + "…") { confirm("input", value: value) }
                                 }
                             }
                         }
                         if display.powerSupported {
-                            Button("硬件休眠…") { confirm("power", value: 4) }
-                            Button("尝试唤醒") { Task { await store.send("power", value: 1, to: display) } }
+                            Button(L("Hardware Sleep…", "硬件休眠…")) { confirm("power", value: 4) }
+                            Button(L("Try to Wake", "尝试唤醒")) {
+                                Task { await store.send("power", value: 1, to: display) }
+                            }
                         }
                     }
                     .disabled(display.busy || store.outputBusy)
@@ -186,7 +208,8 @@ struct DisplayRow: View {
                 Image(systemName: "ellipsis.circle").font(.system(size: 17)).frame(width: 26, height: 28)
             }
             .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-            .accessibilityLabel("\(display.title)的更多操作").help("重命名与更多操作")
+            .accessibilityLabel(L("More actions for \(display.title)", "\(display.title)的更多操作")).help(
+                L("Rename and other actions", "重命名与更多操作"))
         }
         .controlSize(.large)
     }
@@ -194,13 +217,19 @@ struct DisplayRow: View {
     private func confirm(_ feature: String, value: Int) {
         let alert = NSAlert()
         alert.messageText =
-            feature == "input" ? "将「\(display.title)」切换到 \(inputName(value))？" : "让「\(display.title)」休眠？"
+            feature == "input"
+            ? L("Switch “\(display.title)” to \(inputName(value))?", "将「\(display.title)」切换到 \(inputName(value))？")
+            : L("Put “\(display.title)” to sleep?", "让「\(display.title)」休眠？")
         alert.informativeText =
             feature == "input"
-            ? "目标接口需要信号。切换后 Mac 可能失去这块屏幕的控制，必要时用显示器按键切回。"
-            : "部分显示器需要实体按键唤醒。恢复软件黑屏无法唤醒硬件。"
-        alert.addButton(withTitle: feature == "input" ? "切换输入" : "休眠此屏幕")
-        alert.addButton(withTitle: "取消")
+            ? L(
+                "The selected input needs a signal. If the Mac loses control, use the monitor’s buttons to switch back.",
+                "目标接口需要信号。切换后 Mac 可能失去这块屏幕的控制，必要时用显示器按键切回。")
+            : L(
+                "Some monitors need a physical button to wake up. Clearing an overlay won’t wake the hardware.",
+                "部分显示器需要实体按键唤醒。恢复软件黑屏无法唤醒硬件。")
+        alert.addButton(withTitle: feature == "input" ? L("Switch Input", "切换输入") : L("Sleep Display", "休眠此屏幕"))
+        alert.addButton(withTitle: L("Cancel", "取消"))
         if alert.runModal() == .alertFirstButtonReturn {
             Task { await store.send(feature, value: value, to: display) }
         }
@@ -230,11 +259,12 @@ struct BrightnessControl: View {
             HStack(spacing: 4) {
                 if quick {
                     Text("\(display.number) · \(display.title)").font(.headline).lineLimit(1)
-                    Text(display.mode == .hardware ? "背光" : "软件").font(.caption).foregroundStyle(.secondary)
+                    Text(display.mode == .hardware ? L("Backlight", "背光") : L("Software", "软件")).font(.caption)
+                        .foregroundStyle(.secondary)
                 } else if display.hardwareAvailable {
                     Menu {
                         Picker(
-                            "亮度方式",
+                            L("Brightness Method", "亮度方式"),
                             selection: Binding(
                                 get: { display.brightnessPreference }, set: { store.chooseBrightness($0, for: display) }
                             )
@@ -245,13 +275,14 @@ struct BrightnessControl: View {
                         }
                         .pickerStyle(.inline)
                     } label: {
-                        Text(mode).font(.callout.weight(.medium))
+                        Text(mode).font(.callout.weight(.medium)).lineLimit(1)
                     }
                     .fixedSize().menuStyle(.borderlessButton)
-                    .accessibilityLabel("\(display.title)亮度方式").accessibilityValue(mode)
+                    .accessibilityLabel(L("Brightness method for \(display.title)", "\(display.title)亮度方式"))
+                    .accessibilityValue(mode)
                     .disabled(display.busy || !store.canAdjust(.brightness, on: display))
                 } else {
-                    Text(display.probing ? "检测亮度…" : mode).font(.callout.weight(.medium))
+                    Text(display.probing ? L("Detecting…", "检测亮度…") : mode).font(.callout.weight(.medium))
                 }
                 if !quick && display.mode == .software && !display.probing {
                     InfoTip(title: mode, message: display.brightnessHelp)
@@ -261,6 +292,7 @@ struct BrightnessControl: View {
                 if store.controls.showPercent {
                     Text("\(Int(percent.rounded()))%")
                         .font(.system(size: quick ? 13 : 16, weight: .semibold, design: .rounded)).monospacedDigit()
+                        .fixedSize().layoutPriority(1)
                 }
             }
             .frame(height: 22)

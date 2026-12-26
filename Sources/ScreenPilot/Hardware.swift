@@ -63,9 +63,19 @@ struct BridgeReply: Decodable {
     let unchanged: Bool?
     let submitted: Bool?
 }
-struct HardwareFailure: LocalizedError {
-    let message: String
+struct HardwareFailure: LocalizedError, Equatable {
+    let english, chinese: String
+    var message: String { L(english, chinese) }
     var errorDescription: String? { message }
+    init(_ english: String, _ chinese: String) {
+        self.english = english
+        self.chinese = chinese
+    }
+    init(message: String) { self.init(message, message) }
+    init(capturing error: Error) {
+        self = error as? HardwareFailure ?? HardwareFailure(message: error.localizedDescription)
+    }
+    func matches(_ value: String) -> Bool { value == english || value == chinese }
 }
 final class HardwareClient {
     // Independent display probes may overlap. Enumeration and every write
@@ -97,7 +107,7 @@ final class HardwareClient {
         if let value { arguments.append(String(value)) }
         if let options {
             guard (1...5).contains(options.attempts) else {
-                throw HardwareFailure(message: "DDC 读取次数应为 1 至 5 次")
+                throw HardwareFailure("Choose 1 to 5 DDC read attempts.", "DDC 读取次数应为 1 至 5 次")
             }
             arguments += ["--ddc-options", String(decoding: try JSONEncoder().encode(options), as: UTF8.self)]
         }
@@ -114,13 +124,17 @@ final class HardwareClient {
                         guard !permit.isCancelled, startPermit?.isCancelled != true else { throw CancellationError() }
                         let result = try ProcessRunner.run(executable: path, arguments: args, timeout: timeout)
                         guard !permit.isCancelled else { throw CancellationError() }
-                        guard !result.timedOut else { throw HardwareFailure(message: "显示器响应超时，请检查连接后重新检测") }
+                        guard !result.timedOut else {
+                            throw HardwareFailure(
+                                "The display timed out. Check the connection and detect displays again.",
+                                "显示器响应超时，请检查连接后重新检测")
+                        }
                         let reply: BridgeReply
                         do { reply = try JSONDecoder().decode(BridgeReply.self, from: result.output) } catch {
-                            throw HardwareFailure(message: "控制组件返回无效数据")
+                            throw HardwareFailure("The display helper returned invalid data.", "控制组件返回无效数据")
                         }
                         guard result.code == 0, reply.ok else {
-                            throw HardwareFailure(message: reply.error ?? "显示器操作失败")
+                            throw reply.error.map(NativeDiagnostics.failure) ?? HardwareFailure("Display command failed.", "显示器操作失败")
                         }
                         continuation.resume(returning: reply)
                     } catch { continuation.resume(throwing: error) }

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="109" height="32" viewBox="0 0 109 32" role="img" aria-label="回到顶部">
+  <title>回到顶部</title>
+  <rect x=".5" y=".5" width="108" height="31" rx="8" fill="#152c35" stroke="#274650"/>
+  <g transform="translate(10,7) scale(.9)" fill="none" stroke="#81efcd" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3h14M5 11l5-5 5 5M10 6v12"/></g>
+  <text x="66" y="21" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Arial,PingFang SC,Microsoft YaHei,sans-serif" font-weight="600" font-size="13" text-anchor="middle" fill="#f1fffc">回到顶部</text>
+</svg>

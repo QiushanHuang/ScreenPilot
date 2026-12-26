@@ -4,6 +4,7 @@ import re
 import struct
 import unittest
 from urllib.parse import unquote
+from xml.etree import ElementTree
 
 from scripts.package_support import PUBLIC, ROOT, VERSION, check_build_paths, portable_readme
 
@@ -37,10 +38,39 @@ class ReleaseMaterialsTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check_build_paths(b"\x00" + "/Users/example/obj/app.pdb".encode(codec), "dirty")
 
+    def test_language_sections_and_badges(self):
+        text = (ROOT / "README.md").read_text(encoding="utf-8")
+        en, cn = text.split('<a id="chinese"></a>')
+        self.assertIn('<a id="english"></a>', en)
+        self.assertNotRegex(re.sub(r'<[^>]+>', '', en), r'[\u3400-\u9fff]')
+        self.assertIn("睡眠与恢复", cn)
+        root = ROOT / "docs/images/badges"
+        used = set()
+        for content, suffix in ((en, ""), (cn, "-zh")):
+            self.assertIn(f"docs/images/screen-tour{suffix}.gif", content)
+            self.assertIn(f"docs/images/screen-tour{suffix}.png", content)
+            self.assertEqual(content.count("/releases/download/"), 5)
+            links = re.findall(r'<a href="([^"]+)"><img src="docs/images/badges/([^"]+)" alt="([^"]+)"', content)
+            self.assertGreaterEqual(len(links), 15)
+            self.assertTrue({"#english", "#chinese"} <= {link for link, _, _ in links})
+            for _, name, alt in links:
+                badge = ElementTree.parse(root / name).getroot()
+                self.assertEqual(badge.attrib["role"], "img")
+                self.assertTrue(badge.attrib["aria-label"] and alt)
+                self.assertFalse(any("href" in key for node in badge.iter() for key in node.attrib))
+                used.add(name)
+        self.assertEqual(used, {file.name for file in root.glob("*.svg")})
+        self.assertIn("v" + VERSION, (root / "version.svg").read_text(encoding="utf-8"))
+
     def test_banner_header_and_timing(self):
+        for suffix in ("", "-zh"):
+            with self.subTest(language=suffix):
+                self._verify_banner(suffix)
+
+    def _verify_banner(self, suffix):
         media = ROOT / "docs/images"
-        gif = (media / "screen-tour.gif").read_bytes()
-        png = (media / "screen-tour.png").read_bytes()
+        gif = (media / f"screen-tour{suffix}.gif").read_bytes()
+        png = (media / f"screen-tour{suffix}.png").read_bytes()
         self.assertEqual(gif[:6], b"GIF89a")
         self.assertEqual(struct.unpack_from("<HH", gif, 6), (1440, 320))
         self.assertEqual(struct.unpack_from(">II", png, 16), (1440, 320))

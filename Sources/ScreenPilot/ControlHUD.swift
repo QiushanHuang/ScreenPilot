@@ -1,3 +1,4 @@
+import DisplayCore
 import AppKit
 
 /// A single passive panel per affected screen while feedback is visible.
@@ -110,13 +111,13 @@ private final class FeedbackMeter: NSView {
         let nextSymbol: String
         switch key {
         case .brightnessUp, .brightnessDown:
-            title = "亮度"
+            title = L("Brightness", "亮度")
             nextSymbol = "sun.max.fill"
         case .contrastUp, .contrastDown:
-            title = "对比度"
+            title = L("Contrast", "对比度")
             nextSymbol = "circle.lefthalf.filled"
         case .volumeUp, .volumeDown, .mute:
-            title = "音量"
+            title = L("Volume", "音量")
             if silent || percent == 0 { nextSymbol = "speaker.slash.fill" }
             else if percent <= 33 { nextSymbol = "speaker.wave.1.fill" }
             else if percent <= 66 { nextSymbol = "speaker.wave.2.fill" }
@@ -124,7 +125,7 @@ private final class FeedbackMeter: NSView {
         }
         let nextPosition = silent ? 0 : percent / 100
         let nextSteps = fine ? 64 : 16
-        let nextLabel = silent ? "静音" : "\(Int(percent.rounded()))%"
+        let nextLabel = silent ? L("Muted", "静音") : "\(Int(percent.rounded()))%"
         guard position != nextPosition || steps != nextSteps || symbolName != nextSymbol || label != nextLabel else { return }
         position = nextPosition
         steps = nextSteps

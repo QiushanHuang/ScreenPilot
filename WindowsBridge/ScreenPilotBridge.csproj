@@ -22,6 +22,7 @@
     <Reference Include="System.Drawing" />
     <Reference Include="System.Security" />
     <Compile Include="ScreenPilotBridge.cs" />
+    <Compile Include="Localization.cs" />
     <Compile Include="LocalControlPanel.cs" />
     <Compile Include="DesktopSetup.cs" />
     <Compile Include="AboutPanel.cs" />

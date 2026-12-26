@@ -209,7 +209,8 @@ extension DisplayStore {
                 raw: Int((percent * Double(maximum) / 100).rounded()), maximum: maximum,
                 code: 0x10, percent: percent)
         }
-        guard controls.syncApple, !competingController, !recordingShortcut, let start, abs(percent - start) > 0.05,
+        // Never fan out a panel notification across a changing set of recovery targets.
+        guard !sleepActive, controls.syncApple, !competingController, !recordingShortcut, let start, abs(percent - start) > 0.05,
             !hostSwitchBusy, !connectionBusy
         else { return }
         for target in liveDisplays where !target.appleControl && canAdjust(.brightness, on: target) {

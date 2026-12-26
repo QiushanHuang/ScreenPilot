@@ -2,14 +2,17 @@ import Foundation
 
 public struct USBInputDevice: Identifiable, Hashable, Sendable {
     public let id: String
-    public let label: String
+    private let nativeLabel: String
+    private let englishLabel: String?
+    public var label: String { L(englishLabel ?? nativeLabel, nativeLabel) }
     public let keyboard: Bool
     // Ephemeral IORegistry IDs only. Never persist these as the user's selection.
     public var instances: Set<UInt64>
 
-    public init(id: String, label: String, keyboard: Bool, instances: Set<UInt64> = []) {
+    public init(id: String, label: String, keyboard: Bool, instances: Set<UInt64> = [], englishLabel: String? = nil) {
         self.id = id
-        self.label = label
+        self.nativeLabel = label
+        self.englishLabel = englishLabel
         self.keyboard = keyboard
         self.instances = instances
     }

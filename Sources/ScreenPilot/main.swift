@@ -9,10 +9,10 @@ enum Page: Int, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .displays: "显示器"
-        case .presets: "预设"
-        case .hosts: "主机切换"
-        case .settings: "设置与诊断"
+        case .displays: L("Displays", "显示器")
+        case .presets: L("Presets", "预设")
+        case .hosts: L("Switch Hosts", "主机切换")
+        case .settings: L("Settings", "设置与诊断")
         }
     }
 
@@ -26,7 +26,7 @@ enum Page: Int, CaseIterable, Identifiable {
     }
 }
 
-enum SettingsCategory: Hashable { case general, menu, keyboard, displays, pairing, diagnostics }
+enum SettingsCategory: Hashable, CaseIterable { case general, menu, keyboard, displays, sleep, pairing, diagnostics }
 
 @MainActor final class AppNavigation: ObservableObject {
     @Published var page = Page.displays
@@ -57,6 +57,8 @@ enum SettingsCategory: Hashable { case general, menu, keyboard, displays, pairin
         if let url = Bundle.main.url(forResource: "ScreenPilotBrand-v2", withExtension: "icns"),
            let icon = NSImage(contentsOf: url) { NSApp.applicationIconImage = icon }
         NotificationCenter.default.addObserver(self,selector:#selector(applyDockAppearance),name:UserDefaults.didChangeNotification,object:UserDefaults.standard)
+        store.languageDidChange = { [weak self] in self?.refreshLanguage() }
+        NotificationCenter.default.addObserver(self, selector: #selector(systemLocaleChanged), name: NSLocale.currentLocaleDidChangeNotification, object: nil)
         buildMenu(); registerRecoveryHotKey(); startControlServices(); showWindow()
         Task {
             await store.refresh()
@@ -71,6 +73,39 @@ enum SettingsCategory: Hashable { case general, menu, keyboard, displays, pairin
         if CommandLine.arguments.contains("--connection-smoke") { Task { await connectionSmoke() } }
         if CommandLine.arguments.contains("--connection-group-smoke") { Task { await connectionGroupSmoke() } }
     }
+    @objc func systemLocaleChanged() {
+        if L10n.preference == .system { store.setInterfaceLanguage(.system) }
+    }
+
+    func refreshLanguage() {
+        menuCards.discard()
+        window?.title = L("ScreenPilot", "屏幕管家")
+        buildMenu()
+    }
+
+    @objc func showSleepSettings() {
+        navigation.settings(.sleep)
+        showWindow()
+    }
+
+    @objc func changeLanguage(_ item: NSMenuItem) {
+        guard let value = item.representedObject as? String, let next = InterfaceLanguage(rawValue: value) else { return }
+        store.setInterfaceLanguage(next)
+    }
+
+    func languageMenu() -> NSMenuItem {
+        let menu = NSMenu()
+        let root = NSMenuItem(title: L("Language", "语言") + " / " + L("中文", "English"), action: nil, keyEquivalent: "")
+        for lang in InterfaceLanguage.allCases {
+            let item = menu.addItem(withTitle: lang.displayName, action: #selector(changeLanguage(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = lang.rawValue
+            item.state = L10n.preference == lang ? .on : .off
+        }
+        root.submenu = menu
+        return root
+    }
+
     @objc func applyDockAppearance() {
         let visible = UserDefaults.standard.bool(forKey:"appearance.showDockIcon") || !menuIsVisible
         let policy: NSApplication.ActivationPolicy = visible ? .regular : .accessory
@@ -100,7 +135,7 @@ enum SettingsCategory: Hashable { case general, menu, keyboard, displays, pairin
     }
     func applicationWillTerminate(_ notification: Notification) {
         menuCards.discard()
-        store.restoreAll()
+        store.restoreAll(resumeSleep: false)
         stopControlServices()
         if let hotKey { UnregisterEventHotKey(hotKey) }; if let eventHandler { RemoveEventHandler(eventHandler) }
     }
@@ -110,7 +145,7 @@ enum SettingsCategory: Hashable { case general, menu, keyboard, displays, pairin
         let window = NSWindow(contentRect: CGRect(origin: .zero, size: size),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                               backing: .buffered, defer: false)
-        window.title = "屏幕管家"
+        window.title = L("ScreenPilot", "屏幕管家")
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.isReleasedWhenClosed = false
@@ -149,14 +184,14 @@ enum SettingsCategory: Hashable { case general, menu, keyboard, displays, pairin
         showWindow()
     }
     @objc func showAbout() {
-        let credits=NSMutableAttributedString(string:"显示器控制、关屏预设与跨主机 USB 联动。\n\n开发与版权：QiushanHuang\n")
+        let credits=NSMutableAttributedString(string:L("Display controls, presets and USB switching.\n\nDeveloped by QiushanHuang\n", "显示器控制、关屏预设与跨主机 USB 联动。\n\n开发与版权：QiushanHuang\n"))
         credits.append(NSAttributedString(string:"github.com/QiushanHuang\n",attributes:[.link:URL(string:"https://github.com/QiushanHuang")!]))
-        credits.append(NSAttributedString(string:"\n第三方组件\nm1ddc · MIT License\nCopyright (c) 2021 waydabber\n"))
+        credits.append(NSAttributedString(string:L("\nThird-party components\nm1ddc · MIT License\nCopyright (c) 2021 waydabber\n", "\n第三方组件\nm1ddc · MIT License\nCopyright (c) 2021 waydabber\n")))
         if let url=Bundle.main.url(forResource:"m1ddc-LICENSE",withExtension:"txt"),let license=try? String(contentsOf:url,encoding:.utf8) {
-            credits.append(NSAttributedString(string:"\n完整第三方许可\n"+license))
+            credits.append(NSAttributedString(string:L("\nThird-party license\n", "\n完整第三方许可\n")+license))
         }
         credits.addAttribute(.font,value:NSFont.systemFont(ofSize:11),range:NSRange(location:0,length:credits.length))
-        NSApp.orderFrontStandardAboutPanel(options:[.applicationName:"屏幕管家 · ScreenPilot",.credits:credits])
+        NSApp.orderFrontStandardAboutPanel(options:[.applicationName:L("ScreenPilot", "屏幕管家 · ScreenPilot"),.credits:credits])
         NSApp.activate(ignoringOtherApps:true)
     }
     @objc func restoreAll() { store.restoreAll() }
@@ -170,33 +205,35 @@ enum SettingsCategory: Hashable { case general, menu, keyboard, displays, pairin
     @objc func quit() { NSApp.terminate(nil) }
     func buildMenu() {
         let main=NSMenu(), appItem=NSMenuItem(), appMenu=NSMenu()
-        appMenu.addItem(withTitle:"关于屏幕管家",action:#selector(showAbout),keyEquivalent:"").target=self
-        appMenu.addItem(withTitle:"检查更新…",action:#selector(checkUpdates),keyEquivalent:"").target=self
+        appMenu.addItem(withTitle:L("About ScreenPilot", "关于屏幕管家"),action:#selector(showAbout),keyEquivalent:"").target=self
+        appMenu.addItem(withTitle:L("Check for Updates…", "检查更新…"),action:#selector(checkUpdates),keyEquivalent:"").target=self
         appMenu.addItem(.separator())
-        let settingsItem=appMenu.addItem(withTitle:"设置…",action:#selector(showSettings),keyEquivalent:",")
+        let settingsItem=appMenu.addItem(withTitle:L("Settings…", "设置…"),action:#selector(showSettings),keyEquivalent:",")
         settingsItem.target=self;settingsItem.keyEquivalentModifierMask=[.command]
+        appMenu.addItem(languageMenu())
+        appMenu.addItem(withTitle:L("Sleep & Recovery…", "睡眠与恢复…"), action:#selector(showSleepSettings), keyEquivalent:"").target=self
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle:"显示屏幕管家",action:#selector(showWindow),keyEquivalent:"0").target=self
-        let recovery=appMenu.addItem(withTitle:"恢复所有屏幕",action:#selector(restoreAll),keyEquivalent:"r")
+        appMenu.addItem(withTitle:L("Show ScreenPilot", "显示屏幕管家"),action:#selector(showWindow),keyEquivalent:"0").target=self
+        let recovery=appMenu.addItem(withTitle:L("Restore All", "恢复所有屏幕"),action:#selector(restoreAll),keyEquivalent:"r")
         recovery.target=self; recovery.keyEquivalentModifierMask=[.control,.option,.command]
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle:"隐藏屏幕管家",action:#selector(NSApplication.hide(_:)),keyEquivalent:"h").target=NSApp
-        appMenu.addItem(.separator()); appMenu.addItem(withTitle:"退出屏幕管家",action:#selector(quit),keyEquivalent:"q").target=self
+        appMenu.addItem(withTitle:L("Hide ScreenPilot", "隐藏屏幕管家"),action:#selector(NSApplication.hide(_:)),keyEquivalent:"h").target=NSApp
+        appMenu.addItem(.separator()); appMenu.addItem(withTitle:L("Quit ScreenPilot", "退出屏幕管家"),action:#selector(quit),keyEquivalent:"q").target=self
         main.addItem(appItem); main.setSubmenu(appMenu,for:appItem)
-        let editItem=NSMenuItem(title:"编辑",action:nil,keyEquivalent:""); let edit=NSMenu(title:"编辑")
-        edit.addItem(withTitle:"撤销",action:Selector(("undo:")),keyEquivalent:"z")
-        edit.addItem(withTitle:"剪切",action:#selector(NSText.cut(_:)),keyEquivalent:"x")
-        edit.addItem(withTitle:"复制",action:#selector(NSText.copy(_:)),keyEquivalent:"c")
-        edit.addItem(withTitle:"粘贴",action:#selector(NSText.paste(_:)),keyEquivalent:"v")
-        edit.addItem(withTitle:"全选",action:#selector(NSText.selectAll(_:)),keyEquivalent:"a")
+        let editItem=NSMenuItem(title:L("Edit", "编辑"),action:nil,keyEquivalent:""); let edit=NSMenu(title:L("Edit", "编辑"))
+        edit.addItem(withTitle:L("Undo", "撤销"),action:Selector(("undo:")),keyEquivalent:"z")
+        edit.addItem(withTitle:L("Cut", "剪切"),action:#selector(NSText.cut(_:)),keyEquivalent:"x")
+        edit.addItem(withTitle:L("Copy", "复制"),action:#selector(NSText.copy(_:)),keyEquivalent:"c")
+        edit.addItem(withTitle:L("Paste", "粘贴"),action:#selector(NSText.paste(_:)),keyEquivalent:"v")
+        edit.addItem(withTitle:L("Select All", "全选"),action:#selector(NSText.selectAll(_:)),keyEquivalent:"a")
         main.addItem(editItem); main.setSubmenu(edit,for:editItem)
-        let windowItem=NSMenuItem(title:"窗口",action:nil,keyEquivalent:""); let windowMenu=NSMenu(title:"窗口")
-        windowMenu.addItem(withTitle:"显示控制台",action:#selector(showWindow),keyEquivalent:"n").target=self
-        windowMenu.addItem(withTitle:"最小化",action:#selector(NSWindow.performMiniaturize(_:)),keyEquivalent:"m")
-        windowMenu.addItem(withTitle:"关闭窗口",action:#selector(NSWindow.performClose(_:)),keyEquivalent:"w")
+        let windowItem=NSMenuItem(title:L("Window", "窗口"),action:nil,keyEquivalent:""); let windowMenu=NSMenu(title:L("Window", "窗口"))
+        windowMenu.addItem(withTitle:L("Show Dashboard", "显示控制台"),action:#selector(showWindow),keyEquivalent:"n").target=self
+        windowMenu.addItem(withTitle:L("Minimize", "最小化"),action:#selector(NSWindow.performMiniaturize(_:)),keyEquivalent:"m")
+        windowMenu.addItem(withTitle:L("Close Window", "关闭窗口"),action:#selector(NSWindow.performClose(_:)),keyEquivalent:"w")
         main.addItem(windowItem); main.setSubmenu(windowMenu,for:windowItem); NSApp.windowsMenu=windowMenu; NSApp.mainMenu=main
-        statusItem=NSStatusBar.system.statusItem(withLength:NSStatusItem.squareLength)
-        statusItem?.button?.image=NSImage(systemSymbolName:"display.2",accessibilityDescription:"屏幕管家")
+        if statusItem == nil { statusItem=NSStatusBar.system.statusItem(withLength:NSStatusItem.squareLength) }
+        statusItem?.button?.image=NSImage(systemSymbolName:"display.2",accessibilityDescription:L("ScreenPilot", "屏幕管家"))
         let menu=NSMenu(); menu.autoenablesItems=false; menu.delegate=self; statusItem?.menu=menu
     }
     func registerRecoveryHotKey() {
@@ -283,6 +320,7 @@ enum SettingsCategory: Hashable { case general, menu, keyboard, displays, pairin
     }
 }
 MainActor.assumeIsolated {
+    L10n.use(InterfaceLanguage.load(.standard))
     let app=NSApplication.shared
     let delegate=AppDelegate(store: DisplayStore())
     app.delegate=delegate

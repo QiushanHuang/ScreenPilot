@@ -1,2 +1,4 @@
 @echo off
-start "" "%LOCALAPPDATA%\ScreenPilotBridge\ScreenPilotBridge.exe" --setup
+setlocal EnableExtensions DisableDelayedExpansion
+call "%~dp0Launcher.cmd" --setup
+exit /b %errorlevel%

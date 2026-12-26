@@ -149,14 +149,17 @@ extension DisplayStore {
                 guard let a = Self.version(local), let b = Self.version(latest) else {
                     throw URLError(.cannotParseResponse)
                 }
-                alert.messageText = a.lexicographicallyPrecedes(b) ? "有可用更新" : "没有更新的公开版本"
-                alert.informativeText = "当前版本 \(local)  ·  最新公开版本 \(latest)"
+                alert.messageText =
+                    a.lexicographicallyPrecedes(b)
+                    ? L("Update Available", "有可用更新") : L("You’re Up to Date", "没有更新的公开版本")
+                alert.informativeText = L(
+                    "Installed \(local)  ·  Latest \(latest)", "当前版本 \(local)  ·  最新公开版本 \(latest)")
             } catch {
-                alert.messageText = "未能检查更新"
-                alert.informativeText = "请稍后重试，或在浏览器中查看公开发布记录。"
+                alert.messageText = L("Couldn’t Check for Updates", "未能检查更新")
+                alert.informativeText = L("Try again later or view releases in your browser.", "请稍后重试，或在浏览器中查看公开发布记录。")
             }
-            alert.addButton(withTitle: "好")
-            alert.addButton(withTitle: "查看发布记录…")
+            alert.addButton(withTitle: L("OK", "好"))
+            alert.addButton(withTitle: L("View Releases…", "查看发布记录…"))
             NSApp.activate(ignoringOtherApps: true)
             if alert.runModal() == .alertSecondButtonReturn { NSWorkspace.shared.open(releases) }
         }

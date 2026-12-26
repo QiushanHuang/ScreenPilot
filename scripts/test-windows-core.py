@@ -7,6 +7,7 @@ import subprocess
 root = Path(__file__).resolve().parents[1]
 main = (root / 'WindowsBridge/ScreenPilotBridge.cs').read_text(encoding='utf-8')
 local = (root / 'WindowsBridge/LocalControlPanel.cs').read_text(encoding='utf-8')
+language = (root / 'WindowsBridge/Localization.cs').read_text(encoding='utf-8')
 work = root / '.build/windows-core-tests'
 work.mkdir(parents=True, exist_ok=True)
 
@@ -16,6 +17,9 @@ def section(source, first, last):
 
 
 parts = [
+    language.split('public static partial class ScreenPilotBridge {', 1)[1].rsplit('}', 1)[0],
+    section(local, '    sealed class Translations : IDisposable', '        public ToolStripItem Menu') + '    }',
+    section(local, '    sealed class StatusLabel:Label', '    // App-owned action buttons'),
     section(main, '    sealed class Settings', '    [StructLayout'),
     section(main, '    static string Hex', '    static void LoadNonces'),
     section(main, '    sealed class AdapterWait', '    static volatile string ActiveListenIP'),
@@ -41,6 +45,75 @@ class CoreTests {
     static long ArrivalTime;
 """
 tests = r"""
+    // Only the text and accessible name setters are needed to exercise the live
+    // bindings. No WinForms window, registry, real config or monitor is opened.
+    class Control { public string Text,AccessibleName; }
+    class Label:Control { }
+    static void TestLanguage() {
+        foreach(string system in new string[] { "zh-CN","zh-Hans","zh-TW","zh-Hant-HK","ZH","zh-SG" })
+            if(!AppLanguage.UsesChinese("system",system)) throw new Exception("Chinese locale not matched");
+        foreach(string system in new string[] { "en-US","fr-FR","ja-JP","zhx","",null })
+            if(AppLanguage.UsesChinese("system",system)) throw new Exception("Non-Chinese locale not in English");
+        if(AppLanguage.UsesChinese("en","zh-CN") || !AppLanguage.UsesChinese("zh-Hans","en-US"))
+            throw new Exception("Explicit language lost to system locale");
+        var scratch=Directory.CreateTempSubdirectory("ScreenPilot-language-");
+        try {
+            string dir=scratch.FullName,config=Path.Combine(dir,"settings.ini"),preference=Path.Combine(dir,"language.txt");
+            const string original="legacy configuration fixture\r\nauto=True\r\ntrigger=both\r\n";
+            File.WriteAllText(config,original);
+            AppLanguage.Load(dir);
+            if(AppLanguage.Mode!="system" || File.Exists(preference))
+                throw new Exception("Reading legacy settings changed user data");
+            var address=new Control { Text="192.168.1.2" };
+            var caption=new Label();
+            var status=new StatusLabel { Message=Words.DeviceStatus.With(Words.Connected,Words.Unselected) };
+            using(var main=new Translations())
+            using(var dialog=new Translations()) {
+                main.Caption(caption,Words.PairTitle);
+                main.Bind(status.RefreshLanguage);
+                dialog.Name(address,Words.MacAddress);
+                address.Text="192.168.1."; // an unfinished edit in a modal pairing dialog
+                if(!AppLanguage.TryChange(dir,"zh-Hans") || caption.Text!=Words.PairTitle.Chinese ||
+                    address.AccessibleName!=Words.MacAddress.Chinese || address.Text!="192.168.1." ||
+                    status.Text!="键盘：已连接   鼠标：未选择")
+                    throw new Exception("Chinese refresh lost the draft or status");
+                Func<string,bool> ours=path=>File.ReadAllText(path)=="existing";
+                string shortcut=AppLanguage.ShortcutPath(dir,ours);
+                if(Path.GetFileName(shortcut)!="屏幕管家.lnk") throw new Exception("Chinese shortcut label");
+                if(!AppLanguage.TryChange(dir,"en") || File.ReadAllText(preference)!="en" ||
+                    caption.Text!=Words.PairTitle.English || address.AccessibleName!=Words.MacAddress.English ||
+                    address.Text!="192.168.1." || status.Text!="Keyboard: Connected    Mouse: Not selected")
+                    throw new Exception("English refresh lost the draft or status");
+                string english=AppLanguage.ShortcutPath(dir,ours);
+                if(Path.GetFileName(english)!="ScreenPilot.lnk") throw new Exception("English shortcut label");
+                File.WriteAllText(shortcut,"other app");
+                if(AppLanguage.ShortcutPath(dir,ours)!=english) throw new Exception("An unrelated Chinese shortcut was selected");
+                File.WriteAllText(english,"other app");
+                try {
+                    AppLanguage.ShortcutPath(dir,ours);
+                    throw new Exception("An unrelated English shortcut would be overwritten");
+                } catch(UserMessage) {}
+                File.WriteAllText(shortcut,"existing");
+                if(AppLanguage.ShortcutPath(dir,ours)!=shortcut) throw new Exception("Legacy shortcut would be duplicated");
+                // A file in place of the settings directory forces a write error
+                // even under elevated test runners.
+                if(AppLanguage.TryChange(config,"zh-Hans") || AppLanguage.TryChange(dir,"unknown") ||
+                    AppLanguage.Mode!="en" || File.ReadAllText(preference)!="en" || caption.Text!=Words.PairTitle.English)
+                    throw new Exception("A failed language update modified an active preference");
+            }
+            File.WriteAllText(preference,"zh-Hans");
+            AppLanguage.Load(dir);
+            if(!AppLanguage.Chinese || caption.Text!=Words.PairTitle.English)
+                throw new Exception("Restart failed or a disposed binding was still subscribed");
+            if(!AppLanguage.TryChange(dir,"system") || File.ReadAllText(preference)!="system")
+                throw new Exception("System preference did not persist");
+            File.WriteAllText(preference,"unknown");
+            AppLanguage.Load(dir);
+            if(AppLanguage.Mode!="system" || File.ReadAllText(config)!=original || File.ReadAllText(preference)!="unknown")
+                throw new Exception("Unknown preference did not fall back safely");
+        } finally { scratch.Delete(true); }
+        Console.WriteLine("Language selection, live bindings, draft retention, restart and save failure passed.");
+    }
     static InputDevice Device(string suffix,bool keyboard) {
         return new InputDevice { ID="VID_0001&PID_0002#"+suffix,Keyboard=keyboard };
     }
@@ -112,7 +185,7 @@ tests = r"""
         }
         Console.WriteLine("Listener change, pending accept and rebind passed on loopback.");
     }
-    static void Main() { SelfTest();TestPicker();TestExport();TestListener(); }
+    static void Main() { SelfTest();TestLanguage();TestPicker();TestExport();TestListener(); }
 }
 """
 (work / 'Program.cs').write_text(prefix + '\n'.join(parts) + tests, encoding='utf-8')

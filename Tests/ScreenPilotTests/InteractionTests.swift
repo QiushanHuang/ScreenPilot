@@ -75,7 +75,7 @@ import XCTest
         try await settle()
         XCTAssertGreaterThan(viewport.bounds.minY, initial + 50)
         func tabs(_ view: NSView) -> NSSegmentedControl? {
-            if let picker = view as? NSSegmentedControl, picker.segmentCount == 6 { return picker }
+            if let picker = view as? NSSegmentedControl, picker.segmentCount == SettingsCategory.allCases.count { return picker }
             for child in view.subviews { if let picker = tabs(child) { return picker } }
             return nil
         }
