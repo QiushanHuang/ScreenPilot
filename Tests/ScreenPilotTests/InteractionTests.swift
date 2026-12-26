@@ -104,9 +104,8 @@ import XCTest
             size: CGSize(width: 682, height: 622),
             content: DisplayOverview(store: store) { focused.append($0.id) }.environment(\.accessibilityEnabled, true))
         defer { detail.close() }
-        // Older SwiftUI versions do not populate accessibility proxies for
-        // windows which have never been ordered. Keep them transparent,
-        // non-interactive and at the back, just like the slider gesture test.
+        // Give the fixtures a window-server presentation without accepting
+        // user events or exposing a test window over the desktop.
         for panel in [window, detail] {
             panel.alphaValue = 0
             panel.ignoresMouseEvents = true
@@ -140,19 +139,54 @@ import XCTest
             let control = try await element(identifier)
             XCTAssertTrue(control.accessibilityPerformPress?() == true, identifier)
         }
+        func slider(for display: DisplayModel) throws -> AnyObject {
+            // On macOS 15 the native AXSlider has no identifier. Resolve the
+            // single brightness slider inside this display's AXGroup, using
+            // its sibling blackout control as the anchor. Never use global
+            // slider order, which need not match the display list.
+            let anchor = "display.\(display.number).blackout"
+            let identifier = "display.\(display.number).brightness"
+            let tree = elements(controls)
+            let row = tree.last { item in
+                guard item.accessibilityRole?() == .group else { return false }
+                let ids = elements(item).compactMap { $0.accessibilityIdentifier?() }
+                return ids.filter { $0.hasSuffix(".blackout") } == [anchor]
+            }
+            let group = try XCTUnwrap(row, "No unique display row for \(anchor)")
+            let children = elements(group)
+            let sliders = children.filter { $0.accessibilityRole?() == .slider }
+            XCTAssertEqual(sliders.count, 1, "Expected only brightness in this fixture row")
+            let slider = try XCTUnwrap(sliders.first)
+            if let id = slider.accessibilityIdentifier?(), !id.isEmpty {
+                XCTAssertEqual(id, identifier)
+                XCTAssertFalse((slider.accessibilityLabel?() ?? "").isEmpty)
+            } else {
+                // Depending on the OS, native controls expose a title or
+                // inherit the accessible name of the containing display row.
+                let names: [String?] = [
+                    slider.accessibilityLabel?(), slider.accessibilityTitle?(), slider.accessibilityHelp?(),
+                    group.accessibilityLabel?(), group.accessibilityTitle?(),
+                ]
+                let exposed = names.compactMap { $0 }
+                XCTAssertTrue(
+                    exposed.contains { $0.contains(display.title) },
+                    "Missing screen name for \(identifier). AX names \(exposed)")
+            }
+            return slider
+        }
         try await settle()
-        for index in 1...3 {
-            let slider = try await element("display.\(index).brightness")
-            XCTAssertEqual(slider.accessibilityRole?(), .slider)
-            XCTAssertFalse((slider.accessibilityLabel?() ?? "").isEmpty)
-            try await press("diagram.\(index)")
+        for display in store.displays {
+            XCTAssertEqual(try slider(for: display).accessibilityRole?(), .slider)
+            try await press("diagram.\(display.number)")
         }
         XCTAssertEqual(focused, store.displays.map(\.id))
         let d = store.displays[2]
-        let brightness = try await element("display.3.brightness")
+        let unchanged = store.displays.prefix(2).map(\.brightness)
+        let brightness = try slider(for: d)
         XCTAssertTrue(brightness.accessibilityPerformDecrement?() == true)
         try await settle()
         XCTAssertLessThan(d.brightness, 100)
+        XCTAssertEqual(store.displays.prefix(2).map(\.brightness), unchanged)
         try await press("display.3.blackout")
         try await settle()
         XCTAssertTrue(d.preview)

@@ -67,7 +67,12 @@ import XCTest
         try await Task.sleep(for: .milliseconds(100))
         host.layoutSubtreeIfNeeded()
         let name = "display.\(targets.count == 1 ? targets[0].number : 0).brightness"
-        let slider = try XCTUnwrap(elements(host).first { $0.accessibilityIdentifier?() == name })
+        // This isolated menu fixture has exactly one slider. macOS 15 can
+        // expose it as a native AXSlider without the SwiftUI identifier.
+        let sliders = elements(host).filter { $0.accessibilityRole?() == .slider }
+        XCTAssertEqual(sliders.count, 1)
+        let slider = try XCTUnwrap(sliders.first)
+        if let id = slider.accessibilityIdentifier?(), !id.isEmpty { XCTAssertEqual(id, name) }
         let frame = window.convertFromScreen(try XCTUnwrap(slider.accessibilityFrame?()))
         let original = targets.map(\.brightness).reduce(0, +) / Double(targets.count)
         let floor = targets.contains { $0.appleControl || $0.mode == .software } ? 5.0 : 0
