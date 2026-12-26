@@ -104,6 +104,14 @@ import XCTest
             size: CGSize(width: 682, height: 622),
             content: DisplayOverview(store: store) { focused.append($0.id) }.environment(\.accessibilityEnabled, true))
         defer { detail.close() }
+        // Older SwiftUI versions do not populate accessibility proxies for
+        // windows which have never been ordered. Keep them transparent,
+        // non-interactive and at the back, just like the slider gesture test.
+        for panel in [window, detail] {
+            panel.alphaValue = 0
+            panel.ignoresMouseEvents = true
+            panel.orderBack(nil)
+        }
         let controls = try XCTUnwrap(detail.contentView)
         func settle() async throws {
             host.layoutSubtreeIfNeeded()
@@ -112,31 +120,48 @@ import XCTest
             host.layoutSubtreeIfNeeded()
             controls.layoutSubtreeIfNeeded()
         }
-        func element(_ identifier: String) throws -> AnyObject {
+        func element(_ identifier: String) async throws -> AnyObject {
             let root = identifier.hasPrefix("page.") || identifier == "recovery.all" ? host : controls
-            return try XCTUnwrap(elements(root).first { $0.accessibilityIdentifier?() == identifier }, identifier)
+            let deadline = ProcessInfo.processInfo.systemUptime + 2
+            var tree: [AnyObject]
+            repeat {
+                root.layoutSubtreeIfNeeded()
+                tree = elements(root)
+                if let match = tree.first(where: { $0.accessibilityIdentifier?() == identifier }) { return match }
+                try await Task.sleep(for: .milliseconds(40))
+            } while ProcessInfo.processInfo.systemUptime < deadline
+            let observed = tree.prefix(50).map { node in
+                let role = node.accessibilityRole?()?.rawValue ?? "unknown"
+                return role + "=" + (node.accessibilityIdentifier?() ?? node.accessibilityLabel?() ?? "-")
+            }.joined(separator: ", ")
+            return try XCTUnwrap(nil, "Missing \(identifier) in fixture. Visible elements: \(observed)")
+        }
+        func press(_ identifier: String) async throws {
+            let control = try await element(identifier)
+            XCTAssertTrue(control.accessibilityPerformPress?() == true, identifier)
         }
         try await settle()
         for index in 1...3 {
-            let slider = try element("display.\(index).brightness")
+            let slider = try await element("display.\(index).brightness")
             XCTAssertEqual(slider.accessibilityRole?(), .slider)
             XCTAssertFalse((slider.accessibilityLabel?() ?? "").isEmpty)
-            XCTAssertTrue(try element("diagram.\(index)").accessibilityPerformPress?() == true)
+            try await press("diagram.\(index)")
         }
         XCTAssertEqual(focused, store.displays.map(\.id))
         let d = store.displays[2]
-        XCTAssertTrue(try element("display.3.brightness").accessibilityPerformDecrement?() == true)
+        let brightness = try await element("display.3.brightness")
+        XCTAssertTrue(brightness.accessibilityPerformDecrement?() == true)
         try await settle()
         XCTAssertLessThan(d.brightness, 100)
-        XCTAssertTrue(try element("display.3.blackout").accessibilityPerformPress?() == true)
+        try await press("display.3.blackout")
         try await settle()
         XCTAssertTrue(d.preview)
-        XCTAssertTrue(try element("recovery.all").accessibilityPerformPress?() == true)
+        try await press("recovery.all")
         try await settle()
         XCTAssertFalse(d.shade.blackedOut)
         XCTAssertEqual(d.brightness, 100)
         for page in [Page.presets, .hosts, .settings, .displays] {
-            XCTAssertTrue(try element("page.\(page.rawValue)").accessibilityPerformPress?() == true)
+            try await press("page.\(page.rawValue)")
             try await settle()
             XCTAssertEqual(navigation.page, page)
         }
