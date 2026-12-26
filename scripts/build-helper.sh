@@ -8,6 +8,9 @@ xcrun clang -mmacosx-version-min=14.0 -O2 -fmodules -DMAX_DISPLAYS=32 -I Vendor/
  -o .build/native/DisplayBridge
 xcrun clang -Wall -Wextra Native/DDCProtocolTests.c -o .build/native/ddc-protocol-tests
 .build/native/ddc-protocol-tests
+xcrun clang -mmacosx-version-min=14.0 -O2 -Wall -Wextra -fmodules -DMAX_DISPLAYS=32 -I Vendor/m1ddc/headers \
+ Native/DDCBridgeTests.m -framework Foundation -o .build/native/ddc-bridge-tests
+.build/native/ddc-bridge-tests
 
 xcrun clang -Wall -Wextra Native/ControlSafetyTests.c -o .build/native/control-safety-tests
 .build/native/control-safety-tests

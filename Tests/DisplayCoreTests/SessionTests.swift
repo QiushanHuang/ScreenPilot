@@ -45,3 +45,21 @@ final class CancellationTests: XCTestCase {
         permit.cancel(); XCTAssertTrue(permit.isCancelled)
     }
 }
+
+extension CancellationTests {
+    func testPermitResumesOnceRegardlessOfRegistrationOrder() {
+        for cancelFirst in [false, true] {
+            let permit = OperationPermit()
+            let called = expectation(description: "cancel before registration: \(cancelFirst)")
+            called.assertForOverFulfill = true
+            if cancelFirst { permit.cancel() }
+            permit.onCancellation {
+                XCTAssertTrue(permit.isCancelled)
+                called.fulfill()
+            }
+            permit.cancel()
+            permit.cancel()
+            wait(for: [called], timeout: 1)
+        }
+    }
+}

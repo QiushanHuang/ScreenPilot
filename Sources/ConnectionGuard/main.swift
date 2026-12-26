@@ -32,13 +32,67 @@ func same(_ list:[TopologyEntry]?) -> Bool {
     guard let list else { return false }
     return list.sorted { $0.uuid<$1.uuid } == lease.displays.sorted { $0.uuid<$1.uuid }
 }
-try Data("armed".utf8).write(to:ready,options:.atomic)
-while true {
-    let deadline=(try? String(contentsOf:control.appendingPathComponent("deadline"),encoding:.utf8)).flatMap(Double.init) ?? initialDeadline
-    let alive=kill(parent,0)==0 || errno==EPERM
-    if RecoveryPolicy.shouldRestore(parentAlive:alive,requested:FileManager.default.fileExists(atPath:restore.path),kept:FileManager.default.fileExists(atPath:keep.path),now:Date().timeIntervalSince1970,deadline:deadline) { break }
-    Thread.sleep(forTimeInterval:0.5)
+func waitForRestore() throws {
+    // A process exit is final even when the PID is still present as a zombie.
+    // Directory events are only hints. Always read the current lease state.
+    let registered = DispatchGroup()
+    let ownerExited = DispatchSemaphore(value: 0)
+    let changed = DispatchSemaphore(value: 0)
+    let queue = DispatchQueue(label: "studio.qiushan.screenpilot.guard", qos: .userInitiated)
+    let owner = DispatchSource.makeProcessSource(identifier: parent, eventMask: .exit, queue: queue)
+    registered.enter()
+    owner.setRegistrationHandler { registered.leave() }
+    owner.setEventHandler {
+        ownerExited.signal()
+        changed.signal()
+    }
+    owner.activate()
+    defer { owner.cancel() }
+    let fd = open(control.path, O_EVTONLY | O_CLOEXEC)
+    var files: DispatchSourceFileSystemObject?
+    if fd >= 0 {
+        let source = DispatchSource.makeFileSystemObjectSource(
+            fileDescriptor: fd, eventMask: [.write, .rename, .delete], queue: queue)
+        registered.enter()
+        source.setRegistrationHandler { registered.leave() }
+        source.setEventHandler { changed.signal() }
+        source.setCancelHandler { close(fd) }
+        source.activate()
+        files = source
+    }
+    defer { files?.cancel() }
+    let watching = registered.wait(timeout: .now() + 0.3) == .success && files != nil
+    try Data("armed".utf8).write(to: ready, options: .atomic)
+    let deadlineURL = control.appendingPathComponent("deadline")
+    func readDeadline() -> TimeInterval {
+        guard let raw = try? String(contentsOf: deadlineURL, encoding: .utf8),
+              let deadline = Double(raw), deadline.isFinite else { return initialDeadline }
+        return deadline
+    }
+
+    while true {
+        if ownerExited.wait(timeout: .now()) == .success { return }
+        let alive = kill(parent, 0) == 0 || errno == EPERM
+        let requested = FileManager.default.fileExists(atPath: restore.path)
+        // armPreview writes the next deadline BEFORE removing keep. Test the
+        // marker first or we could pair an expired date with a newly cleared hold.
+        let held = FileManager.default.fileExists(atPath: keep.path)
+        let deadline = held ? initialDeadline : readDeadline()
+        let now = Date().timeIntervalSince1970
+        if RecoveryPolicy.shouldRestore(parentAlive: alive, requested: requested, kept: held,
+                                        now: now, deadline: deadline) {
+            if !alive || requested { return }
+            // Confirmation matters when a user extends a preview at the boundary.
+            if FileManager.default.fileExists(atPath: keep.path) || readDeadline() != deadline { continue }
+            return
+        }
+
+        let check: TimeInterval = watching ? 5 : 0.5
+        let delay = held ? check : min(check, max(0, deadline - now))
+        _ = changed.wait(wallTimeout: .now() + delay)
+    }
 }
+try waitForRestore()
 try Data("restoring".utf8).write(to:control.appendingPathComponent("restoring"),options:.atomic)
 var result:[String:Any]
 do {

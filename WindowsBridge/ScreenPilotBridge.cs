@@ -19,8 +19,8 @@ using Microsoft.Win32;
 [assembly: AssemblyProduct("ScreenPilot")]
 [assembly: AssemblyTitle("屏幕管家 · ScreenPilot")]
 [assembly: AssemblyDescription("显示器输入切换与 USB 局域网联动 · QiushanHuang")]
-[assembly: AssemblyVersion("1.7.0.0")]
-[assembly: AssemblyFileVersion("1.7.0.0")]
+[assembly: AssemblyVersion("1.10.0.0")]
+[assembly: AssemblyFileVersion("1.10.0.0")]
 
 public static partial class ScreenPilotBridge {
     const int Port=43871;
@@ -31,7 +31,23 @@ public static partial class ScreenPilotBridge {
     static string ConfigDir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),"ScreenPilotBridge");
     static string ConfigFile=Path.Combine(ConfigDir,"settings.ini");
     static readonly Dictionary<string,long> Nonces=new Dictionary<string,long>();
-    sealed class Settings { public string ListenIP,MacIP,DeviceID,Description; public byte[] Key; public bool NetworkEnabled,AutoEnabled; public string KeyboardID="",MouseID="",TriggerMode="either",ProtectedKey=""; }
+    sealed class Settings {
+        public string ListenIP,MacIP,DeviceID,Description;
+        public byte[] Key;
+        public bool NetworkEnabled,AutoEnabled;
+        public string KeyboardID="",MouseID="",TriggerMode="either",ProtectedKey="";
+
+        // Commit only after Save has protected the key and replaced the file.
+        // A failed write must not alter the credentials of a running listener.
+        public void SavePairing(string listen,string mac,byte[] replacement,Action<Settings> persist) {
+            var draft=(Settings)MemberwiseClone();
+            draft.ListenIP=listen;draft.MacIP=mac;draft.NetworkEnabled=true;
+            if(replacement!=null) { draft.Key=replacement;draft.ProtectedKey=""; }
+            persist(draft);
+            if(replacement!=null) { Key=draft.Key;ProtectedKey=draft.ProtectedKey; }
+            ListenIP=listen;MacIP=mac;NetworkEnabled=true;
+        }
+    }
     [StructLayout(LayoutKind.Sequential)] struct Rect { public int Left,Top,Right,Bottom; }
     [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)] struct MonitorInfo {
         public int Size; public Rect Monitor,Work; public uint Flags;
@@ -160,22 +176,28 @@ public static partial class ScreenPilotBridge {
             Console.WriteLine("Command sent; physical result not verified"); return 0;
         } finally { Close(screens); }
     }
-    static bool ExecuteWorker(int value=17,string source="network") {
-        lock(SwitchLock) {
-            if(Switching || DateTime.UtcNow<NextSwitch) { LastSwitchMessage="切换进行中或冷却中，请等待5秒。";Log("switch_rejected",source);return false; }
-            Switching=true;
+    static bool ExecuteWorker(int value,string source,out string message) {
+        if(!switches.Begin(switchClock.ElapsedMilliseconds)) {
+            message="正在切换或等待冷却，请稍后再试。";
+            Log("switch_rejected",source);return false;
         }
         try {
+            NotifyPanel();
             Log("switch_begin","source="+source+" input="+value);
             var start=new ProcessStartInfo(Assembly.GetExecutingAssembly().Location,"--switch-once "+value);
             start.UseShellExecute=false;start.CreateNoWindow=true;start.RedirectStandardOutput=true;start.RedirectStandardError=true;
             using(var p=Process.Start(start)) {
-                if(!p.WaitForExit(5000)) { try { p.Kill(); } catch {} LastSwitchMessage="显示器控制超时，结果未确认。";Log("switch_timeout","worker="+p.Id);return false; }
-                bool ok=p.ExitCode==0;LastSwitchMessage=ok?"命令已发送，结果需观察。":"本机命令失败，请导出诊断。";
+                if(!p.WaitForExit(5000)) { try { p.Kill(); } catch {} message="显示器控制超时，结果未确认。";Log("switch_timeout","worker="+p.Id);return false; }
+                bool ok=p.ExitCode==0;
+                message=ok?"命令已发送，结果需观察。":p.ExitCode==3?"未能唯一识别共享显示器，请检查连接。"
+                    :p.ExitCode==4?"DDC/CI 命令发送失败，请检查连接或用显示器按键切回。":"本机命令失败，请导出诊断。";
                 Log("switch_end","source="+source+" input="+value+" worker="+p.Id+" exit="+p.ExitCode+" detail="+p.StandardError.ReadToEnd());return ok;
             }
-        } catch(Exception e) { LastSwitchMessage=e.Message;Log("switch_exception",e.GetType().Name);return false; }
-        finally { lock(SwitchLock) { Switching=false;NextSwitch=DateTime.UtcNow.AddSeconds(5); } }
+        } catch(Exception e) { message=e.Message;Log("switch_exception",e.GetType().Name);return false; }
+        finally {
+            switches.Finish(switchClock.ElapsedMilliseconds);
+            NotifyPanel();
+        }
     }
     static void SetStartup(bool enabled) {
         if(enabled) { Load(false); InstallLocal(); }
@@ -191,9 +213,54 @@ public static partial class ScreenPilotBridge {
                 if(settings.Key.Length!=32) settings.Key=ProtectedData.Unprotect(Convert.FromBase64String(settings.ProtectedKey),null,DataProtectionScope.CurrentUser);
                 if(settings.Key.Length!=32 || !PrivateIP(settings.ListenIP) || !PrivateIP(settings.MacIP)) throw new Exception("Network configuration unavailable");
                 ServeOnPairedAdapter(settings);
-            } catch(Exception e) { NetworkStatus="网络服务不可用 · USB 自动切换暂停";Log("network_unavailable",e.GetType().Name); }
+            } catch(Exception e) { NetworkStatus="网络服务不可用";Log("network_unavailable",e.GetType().Name); }
         });thread.IsBackground=true;thread.Start();
     }
+    // One pending accept, even across address notifications and safety checks.
+    // Only the listener thread examines adapters and owns the socket.
+    sealed class AdapterWait : IDisposable {
+        readonly AutoResetEvent changed=new AutoResetEvent(false);
+        bool subscribed;
+        IAsyncResult accepting;
+
+        public void WatchNetwork() {
+            try {
+                NetworkChange.NetworkAddressChanged+=AddressChanged;
+                subscribed=true;
+            } catch(NetworkInformationException) { /* Keep the two-second fallback. */ }
+            catch(NotSupportedException) { }
+        }
+        public void AddressChanged(object sender,EventArgs args) {
+            try { changed.Set(); } catch(ObjectDisposedException) { }
+        }
+        public void WaitForAdapter() { changed.WaitOne(subscribed?10000:2000); }
+        public TcpClient Next(TcpListener listener) {
+            if(accepting==null) accepting=listener.BeginAcceptTcpClient(null,null);
+            var signals=new WaitHandle[] { changed,accepting.AsyncWaitHandle };
+            if(WaitHandle.WaitAny(signals,subscribed?30000:2000)!=1) return null;
+            return Take(listener);
+        }
+        TcpClient Take(TcpListener listener) {
+            var request=accepting;
+            accepting=null;
+            using(request.AsyncWaitHandle) return listener.EndAcceptTcpClient(request);
+        }
+        public void Stop(TcpListener listener) {
+            if(listener==null) return;
+            listener.Stop();
+            if(accepting==null) return;
+            try { using(Take(listener)) {} }
+            catch(ObjectDisposedException) {}
+            catch(SocketException) {}
+            catch(InvalidOperationException) {}
+            catch(ArgumentException) {}
+        }
+        public void Dispose() {
+            if(subscribed) NetworkChange.NetworkAddressChanged-=AddressChanged;
+            changed.Dispose();
+        }
+    }
+
     static volatile string ActiveListenIP;
     static void ServeOnPairedAdapter(Settings settings) {
         var pinPath=Path.Combine(ConfigDir,"network-adapter.txt");
@@ -201,6 +268,8 @@ public static partial class ScreenPilotBridge {
         string adapter=pin.Length==2 && pin[0]==settings.ListenIP ? pin[1] : null;
         string trustedMac=settings.MacIP;
         TcpListener listener=null;
+        using(var activity=new AdapterWait()) {
+        activity.WatchNetwork();
         try {
             while(true) {
                 try {
@@ -221,23 +290,24 @@ public static partial class ScreenPilotBridge {
                         }
                     }
                     string current=chosen==null?null:chosen.Address.ToString();
-                    if(listener!=null && current!=ActiveListenIP) { listener.Stop();listener=null;ActiveListenIP=null; }
-                    if(current==null) { NetworkStatus="等待配对网卡上线"; Thread.Sleep(2000);continue; }
+                    if(listener!=null && current!=ActiveListenIP) { activity.Stop(listener);listener=null;ActiveListenIP=null; }
+                    if(current==null) { NetworkStatus="等待配对网卡上线";activity.WaitForAdapter();continue; }
                     if(listener==null) {
                         listener=new TcpListener(chosen.Address,Port);listener.Start(4);
                         ActiveListenIP=current;NetworkStatus="网络服务："+current+":"+Port;Log("server_started",current);
                     }
-                    if(!listener.Server.Poll(2000000,SelectMode.SelectRead)) continue;
-                    using(var client=listener.AcceptTcpClient()) {
+                    using(var client=activity.Next(listener)) {
+                        if(client==null) continue;
                         try { Handle(client,settings,chosen,ref trustedMac); }
                         catch(Exception e) { Log("network_error",e.GetType().Name); }
                     }
                 } catch(Exception e) {
-                    if(listener!=null) listener.Stop();listener=null;ActiveListenIP=null;
+                    activity.Stop(listener);listener=null;ActiveListenIP=null;
                     NetworkStatus="等待局域网恢复";Log("listener_retry",e.GetType().Name);Thread.Sleep(5000);
                 }
             }
-        } finally { if(listener!=null) listener.Stop();ActiveListenIP=null; }
+        } finally { activity.Stop(listener);ActiveListenIP=null; }
+        }
     }
 
     static bool SameSubnet(IPAddress peer,UnicastIPAddressInformation local) {
@@ -259,9 +329,10 @@ public static partial class ScreenPilotBridge {
         bool moved=remote.Address.ToString()!=trustedMac;
         if(moved && !SameSubnet(remote.Address,local)) return;
         client.ReceiveTimeout=2000; client.SendTimeout=2000;
-        using(var stream=client.GetStream()) {
+        using(var stream=client.GetStream())
+        using(var reader=new BufferedStream(stream,2048)) {
             var bytes=new List<byte>(); int c;
-            while(bytes.Count<8192 && (c=stream.ReadByte())>=0) {
+            while(bytes.Count<8192 && (c=reader.ReadByte())>=0) {
                 bytes.Add((byte)c); int n=bytes.Count;
                 if(n>=4 && bytes[n-4]==13 && bytes[n-3]==10 && bytes[n-2]==13 && bytes[n-1]==10) break;
             }
@@ -288,11 +359,14 @@ public static partial class ScreenPilotBridge {
             string machine=System.Text.RegularExpressions.Regex.IsMatch(Environment.MachineName,@"^[a-zA-Z0-9-]{1,63}$") ? Environment.MachineName : "";
             if(method=="POST") SaveNonces(); // Persist only mutations; read-only polling has no side effects to replay.
             if(path=="/usb-arrival") {
-                lock(ArrivalLock) Reply(stream,settings,nonce,200,"{\"ok\":true,\"ready\":true,\"machine\":\""+machine+"\",\"arrivalID\":\""+ArrivalID+"\",\"arrivalTime\":"+ArrivalTime.ToString(CultureInfo.InvariantCulture)+"}");
+                string arrival;long when;
+                lock(ArrivalLock) { arrival=ArrivalID;when=ArrivalTime; }
+                Reply(stream,settings,nonce,200,"{\"ok\":true,\"ready\":true,\"machine\":\""+machine+"\",\"arrivalID\":\""+arrival+"\",\"arrivalTime\":"+when.ToString(CultureInfo.InvariantCulture)+"}");
                 return;
             }
             if(path=="/health") { Reply(stream,settings,nonce,200,"{\"ok\":true,\"ready\":true,\"machine\":\""+machine+"\"}"); return; }
-            bool sent=ExecuteWorker(); Reply(stream,settings,nonce,sent?200:502,sent?"{\"ok\":true,\"sent\":true}":"{\"ok\":false,\"error\":\"monitor_command_failed\"}");
+            string message;
+            bool sent=ExecuteWorker(17,"network",out message); Reply(stream,settings,nonce,sent?200:502,sent?"{\"ok\":true,\"sent\":true}":"{\"ok\":false,\"error\":\"monitor_command_failed\"}");
         }
     }
     static void SelfTest() {
@@ -307,6 +381,16 @@ public static partial class ScreenPilotBridge {
         Nonces.Clear();
         if(Authenticate(s,"POST","/switch-to-mac",stamp,nonce,signed,1700000100)) throw new Exception("Expired request accepted");
         if(!PrivateIP("192.168.31.10") || PrivateIP("127.0.0.1") || PrivateIP("8.8.8.8") || PrivateIP("010.0.0.1")) throw new Exception("IP test failed");
+        var pairing=new Settings { ListenIP="192.168.1.2",MacIP="192.168.1.3",Key=key,ProtectedKey="existing",NetworkEnabled=true };
+        try {
+            pairing.SavePairing("192.168.1.4","192.168.1.5",new byte[32],delegate { throw new UnauthorizedAccessException(); });
+            throw new Exception("Pairing failure was swallowed");
+        } catch(UnauthorizedAccessException) {}
+        if(pairing.ListenIP!="192.168.1.2" || pairing.MacIP!="192.168.1.3" || pairing.Key!=key || pairing.ProtectedKey!="existing")
+            throw new Exception("Pairing changed after a failed save");
+        pairing.SavePairing("192.168.1.4","192.168.1.3",null,delegate {});
+        if(pairing.ListenIP!="192.168.1.4" || pairing.Key!=key || pairing.ProtectedKey!="existing")
+            throw new Exception("An adapter change lost the pairing key");
         TestArrivalRules();
         Console.WriteLine("Protocol + offline USB self-tests passed. No monitor commands sent.");
     }

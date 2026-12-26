@@ -1,11 +1,61 @@
 from pathlib import Path
-import unittest, zipfile
+import re
+import struct
+import unittest
+import zipfile
+from io import BytesIO
+
+from scripts.package_support import SOURCE_FILES, VERSION, write_windows_bundle
+
+
 class PackageTest(unittest.TestCase):
- def test_ready_to_run(self):
-  p=Path('dist/ScreenPilot-Windows.zip')
-  self.assertTrue(p.exists(), 'Missing ready-to-run Windows package')
-  with zipfile.ZipFile(p) as z:
-   binary=z.read('ScreenPilot/ScreenPilotBridge.exe')
-   self.assertEqual(binary[:2],b'MZ')
-   self.assertIn('ScreenPilot/开始使用.txt',z.namelist())
-if __name__=='__main__': unittest.main()
+    def test_ready_to_run(self):
+        package = Path('dist/ScreenPilot-Windows.zip')
+        self.assertTrue(package.exists(), 'Missing ready-to-run Windows package')
+        with zipfile.ZipFile(package) as archive:
+            binary = archive.read('ScreenPilot/ScreenPilotBridge.exe')
+            self.assertEqual(binary[:2], b'MZ')
+            for name in ('开始使用.txt', 'Network-Diagnostics.cmd', 'Network-Diagnostics.ps1',
+                         'ThirdPartyNotices.txt'):
+                self.assertEqual(archive.read('ScreenPilot/' + name),
+                                 (Path('WindowsBridge') / name).read_bytes())
+            guide = archive.read('ScreenPilot/开始使用.txt').decode('utf-8-sig')
+
+        # Match Windows Explorer's file and product versions to the actual release.
+        source = Path('WindowsBridge/ScreenPilotBridge.cs').read_text(encoding='utf-8')
+        version = re.search(r'AssemblyVersion\("(\d+\.\d+\.\d+)\.(\d+)"\)', source)
+        self.assertIsNotNone(version)
+        self.assertEqual(version[1], VERSION)
+        self.assertIn(version[1], guide.splitlines()[0])
+        self.assertIn(f'AssemblyFileVersion("{version[1]}.{version[2]}")', source)
+        major, minor, build = map(int, version[1].split('.'))
+        expected = (major << 16 | minor, build << 16 | int(version[2]))
+        # VS_FIXEDFILEINFO, signature followed by structure version 1.0.
+        signature = struct.pack('<II', 0xFEEF04BD, 0x00010000)
+        self.assertIn(signature, binary)
+        offset = binary.index(signature) + len(signature)
+        self.assertEqual(struct.unpack_from('<IIII', binary, offset), expected * 2)
+
+
+    def test_distribution_includes_only_public_sources_and_portable_help(self):
+        # Local settings, reports and private mappings must never be swept into
+        # the Windows source ZIP embedded in the Mac app.
+        data = BytesIO()
+        prefix = "ScreenPilot-WindowsBridge/"
+        with zipfile.ZipFile(data, 'w') as archive:
+            write_windows_bundle(archive, source=True)
+        with zipfile.ZipFile(data) as source, zipfile.ZipFile('dist/ScreenPilot-Windows.zip') as binary:
+            expected = set(SOURCE_FILES) | {"ScreenPilotBridge.exe", "README.md", "LICENSE"}
+            if "ScreenPilot/ScreenPilotBridge.exe.config" in binary.namelist():
+                expected.add("ScreenPilotBridge.exe.config")
+            self.assertEqual(set(source.namelist()), {prefix + entry for entry in expected})
+            self.assertEqual(source.read(prefix + 'ScreenPilotBridge.exe'), binary.read('ScreenPilot/ScreenPilotBridge.exe'))
+            readme = source.read(prefix + 'README.md')
+            self.assertEqual(readme, binary.read('ScreenPilot/README.md'))
+            self.assertIn(f"/blob/v{VERSION}/docs/hardware-setup.md".encode(), readme)
+            self.assertNotIn(b"docs/images/screen-tour.gif", readme)
+            self.assertNotIn(b"](docs/", readme)
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -3,47 +3,137 @@ import SwiftUI
 import Carbon
 import DisplayCore
 
-@MainActor final class AppNavigation:ObservableObject {
-    @Published var tab=0
+enum Page: Int, CaseIterable, Identifiable {
+    case displays, presets, hosts, settings
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .displays: "显示器"
+        case .presets: "预设"
+        case .hosts: "主机切换"
+        case .settings: "设置与诊断"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .displays: "display.2"
+        case .presets: "square.stack.3d.up"
+        case .hosts: "arrow.left.arrow.right"
+        case .settings: "gearshape"
+        }
+    }
 }
 
-@MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
-    let store=DisplayStore()
-    let navigation=AppNavigation()
+enum SettingsCategory: Hashable { case general, menu, keyboard, displays, pairing, diagnostics }
+
+@MainActor final class AppNavigation: ObservableObject {
+    @Published var page = Page.displays
+    @Published var category = SettingsCategory.general
+    @Published var windowVisible = false
+
+    func settings(_ section: SettingsCategory) {
+        if category != section { category = section }
+        if page != .settings { page = .settings }
+    }
+}
+
+@MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate {
+    let store: DisplayStore
+    init(store: DisplayStore) { self.store = store; super.init() }
+    let navigation = AppNavigation()
+    let menuCards = MenuCardPool()
     var window: NSWindow?
+    private var closedFrame: NSRect?
     var statusItem: NSStatusItem?
+    var workspaceObservation: [NSObjectProtocol] = []
+    let updater = UpdateChecker()
     var hotKey: EventHotKeyRef?
     var eventHandler: EventHandlerRef?
     func applicationDidFinishLaunching(_ notification: Notification) {
         UserDefaults.standard.register(defaults:["appearance.showDockIcon":true])
         applyDockAppearance()
+        if let url = Bundle.main.url(forResource: "ScreenPilotBrand-v2", withExtension: "icns"),
+           let icon = NSImage(contentsOf: url) { NSApp.applicationIconImage = icon }
         NotificationCenter.default.addObserver(self,selector:#selector(applyDockAppearance),name:UserDefaults.didChangeNotification,object:UserDefaults.standard)
-        buildMenu(); registerRecoveryHotKey(); showWindow()
-        Task { await store.refresh() }
+        buildMenu(); registerRecoveryHotKey(); startControlServices(); showWindow()
+        Task {
+            await store.refresh()
+            if let shades = ProcessInfo.processInfo.environment["SCREENPILOT_UPGRADE_SHADES"] {
+                store.inheritShades(shades)
+            }
+            if CommandLine.arguments.contains("--preview-software") {
+                await store.verifyRequestedPreview(ProcessInfo.processInfo.environment)
+            }
+        }
         if CommandLine.arguments.contains("--ui-smoke") { Task { await smoke() } }
         if CommandLine.arguments.contains("--connection-smoke") { Task { await connectionSmoke() } }
         if CommandLine.arguments.contains("--connection-group-smoke") { Task { await connectionGroupSmoke() } }
     }
     @objc func applyDockAppearance() {
-        let policy: NSApplication.ActivationPolicy = UserDefaults.standard.bool(forKey:"appearance.showDockIcon") ? .regular : .accessory
+        let visible = UserDefaults.standard.bool(forKey:"appearance.showDockIcon") || !menuIsVisible
+        let policy: NSApplication.ActivationPolicy = visible ? .regular : .accessory
         if NSApp.activationPolicy() != policy { NSApp.setActivationPolicy(policy) }
-        if let url=Bundle.main.url(forResource:"ScreenPilotBrand-v2",withExtension:"icns"),let icon=NSImage(contentsOf:url) {
-            NSApp.applicationIconImage=icon
-        }
+        let mode = UserDefaults.standard.string(forKey: "appearance.mode") ?? "system"
+        let desired: NSAppearance.Name? = mode == "dark" ? .darkAqua : mode == "light" ? .aqua : nil
+        if window?.appearance?.name != desired { window?.appearance = desired.flatMap(NSAppearance.init(named:)) }
+    }
+    func windowDidChangeOcclusionState(_ notification: Notification) {
+        let visible = window?.occlusionState.contains(.visible) == true
+        if navigation.windowVisible != visible { navigation.windowVisible = visible }
+    }
+    func windowWillClose(_ notification: Notification) {
+        guard let closing = notification.object as? NSWindow, closing === window else { return }
+        if navigation.windowVisible { navigation.windowVisible = false }
+        store.inputAutomation.setSettingsVisible(false)
+        closedFrame = closing.frame
+        // The menu bar and display services outlive the dashboard. Retain the
+        // navigation and frame, release its view hierarchy and subscriptions.
+        closing.delegate = nil
+        window = nil
     }
     func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows:Bool)->Bool { showWindow(); return true }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication)->Bool { false }
+    func applicationDidBecomeActive(_ notification: Notification) {
+        if store.controls.needsStandardKeys { store.mediaKeys.refreshPermission() }
+    }
     func applicationWillTerminate(_ notification: Notification) {
+        menuCards.discard()
         store.restoreAll()
+        stopControlServices()
         if let hotKey { UnregisterEventHotKey(hotKey) }; if let eventHandler { RemoveEventHandler(eventHandler) }
     }
+    /// The sidebar and header already reserve space for the traffic lights.
+    /// Let AppKit keep the requested outer size, including the transparent title bar.
+    static func workspaceWindow<Content: View>(size: CGSize, content: Content) -> NSWindow {
+        let window = NSWindow(contentRect: CGRect(origin: .zero, size: size),
+                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                              backing: .buffered, defer: false)
+        window.title = "屏幕管家"
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.isReleasedWhenClosed = false
+        window.minSize = NSSize(width: 760, height: 540)
+        let host = NSHostingView(rootView: content)
+        host.safeAreaRegions = []
+        host.sizingOptions = []
+        window.contentView = host
+        return window
+    }
+
     @objc func showWindow() {
+        if menuCards.observingCount == 0 { menuCards.discard() }
         if window == nil {
-            let w=NSWindow(contentRect:NSRect(x:0,y:0,width:1180,height:min(900,(NSScreen.main?.visibleFrame.height ?? 1080)-40)),styleMask:[.titled,.closable,.miniaturizable,.resizable,.fullSizeContentView],backing:.buffered,defer:false)
-            w.title="屏幕管家"; w.titlebarAppearsTransparent=true; w.titleVisibility = .hidden
-            w.minSize=NSSize(width:920,height:680); w.isReleasedWhenClosed=false
-            w.contentView=NSHostingView(rootView:Dashboard(store:store,navigation:navigation)); w.center(); window=w
-            // SwiftUI appearance preference owns the light/dark theme.
+            let visible = NSScreen.main?.visibleFrame.size ?? CGSize(width: 1280, height: 900)
+            let size = CGSize(width: min(1140, visible.width - 32), height: min(800, visible.height - 32))
+            let w = Self.workspaceWindow(size: size, content: Dashboard(store: store, navigation: navigation))
+            w.delegate = self
+            if let frame = closedFrame, let screen = NSScreen.screens.first(where: { $0.frame.contains(NSPoint(x: frame.midX, y: frame.midY)) }) {
+                w.setFrame(w.constrainFrameRect(frame, to: screen), display: false)
+            } else { w.center() }
+            window = w
+            applyDockAppearance()
         }
         if let w=window,let screen=NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }),!screen.frame.contains(NSPoint(x:w.frame.midX,y:w.frame.midY)) {
             let area=screen.visibleFrame
@@ -51,10 +141,11 @@ import DisplayCore
             w.setFrame(NSRect(x:area.midX-size.width/2,y:area.midY-size.height/2,width:size.width,height:size.height),display:true)
         }
         NSApp.unhide(nil)
+        if window?.isMiniaturized == true { window?.deminiaturize(nil) }
         window?.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps:true)
     }
     @objc func showSettings() {
-        navigation.tab=3
+        if navigation.page != .settings { navigation.page = .settings }
         showWindow()
     }
     @objc func showAbout() {
@@ -76,20 +167,11 @@ import DisplayCore
         Task { await store.applyOutputPreset(preset) }
     }
     @objc func identify() { store.identify() }
-    @objc func blackoutMenu(_ item:NSMenuItem) { if let d=store.displays.first(where: { Int($0.id)==item.tag }) { if d.isDisconnected { Task { _=await store.restoreDisconnected(d) } } else { store.blackout(d) } } }
-    @objc func switchWindowsMenu(_ item:NSMenuItem) {
-        guard let d=store.displays.first(where: { Int($0.id)==item.tag }) else { return }
-        let mode=HostLayoutMode(rawValue:UserDefaults.standard.string(forKey:"host.layoutMode") ?? "keep") ?? .keep
-        Task { await store.switchToWindows(d,mode:mode) }
-    }
-    @objc func switchMacMenu(_ item:NSMenuItem) {
-        guard let d=store.displays.first(where: { Int($0.id)==item.tag }) else { return }
-        Task { await store.switchToMac(d) }
-    }
     @objc func quit() { NSApp.terminate(nil) }
     func buildMenu() {
         let main=NSMenu(), appItem=NSMenuItem(), appMenu=NSMenu()
         appMenu.addItem(withTitle:"关于屏幕管家",action:#selector(showAbout),keyEquivalent:"").target=self
+        appMenu.addItem(withTitle:"检查更新…",action:#selector(checkUpdates),keyEquivalent:"").target=self
         appMenu.addItem(.separator())
         let settingsItem=appMenu.addItem(withTitle:"设置…",action:#selector(showSettings),keyEquivalent:",")
         settingsItem.target=self;settingsItem.keyEquivalentModifierMask=[.command]
@@ -117,42 +199,15 @@ import DisplayCore
         statusItem?.button?.image=NSImage(systemSymbolName:"display.2",accessibilityDescription:"屏幕管家")
         let menu=NSMenu(); menu.autoenablesItems=false; menu.delegate=self; statusItem?.menu=menu
     }
-    func menuNeedsUpdate(_ menu:NSMenu) {
-        menu.removeAllItems()
-        menu.addItem(withTitle:"打开屏幕管家",action:#selector(showWindow),keyEquivalent:"").target=self
-        menu.addItem(withTitle:"恢复全部屏幕（含已断开屏幕）",action:#selector(restoreAll),keyEquivalent:"").target=self
-        menu.addItem(withTitle:"识别屏幕",action:#selector(identify),keyEquivalent:"").target=self
-        let internalOnly=menu.addItem(withTitle:"仅用内置屏 · 停止外屏输出",action:#selector(internalOnlyMenu),keyEquivalent:"")
-        internalOnly.target=self;internalOnly.isEnabled = !store.scanning && !store.connectionBusy && !store.hostSwitchBusy && store.displays.contains { $0.builtIn && !$0.isDisconnected }
-        let sleepItem=menu.addItem(withTitle:"睡眠模式 · 内置屏约 6%",action:#selector(sleepMenu),keyEquivalent:"")
-        sleepItem.target=self;sleepItem.isEnabled=internalOnly.isEnabled && !store.connectionRecoveryFailed
-        if !store.outputPresets.isEmpty {
-            let item=NSMenuItem(title:"关屏预设",action:nil,keyEquivalent:"");let submenu=NSMenu();submenu.autoenablesItems=false
-            for preset in store.outputPresets {
-                let entry=submenu.addItem(withTitle:preset.name,action:#selector(outputPresetMenu(_:)),keyEquivalent:"")
-                entry.target=self;entry.representedObject=preset.id.uuidString;entry.isEnabled = !store.scanning && !store.connectionBusy && !store.hostSwitchBusy
-            }
-            item.submenu=submenu;menu.addItem(item)
-        }
-        menu.addItem(.separator())
-        for d in store.displays {
-            let item=menu.addItem(withTitle:"\(d.number) · \(d.title) — \(d.isDisconnected ? "恢复显示连接" : d.shade.blackedOut ? "恢复" : "黑屏")",action:#selector(blackoutMenu(_:)),keyEquivalent:"")
-            item.target=self; item.tag=Int(d.id)
-        }
-        for d in store.displays where !store.verifiedInputs(for:d).isEmpty {
-            menu.addItem(.separator())
-            let toWindows=menu.addItem(withTitle:"\(d.title) → Windows",action:#selector(switchWindowsMenu(_:)),keyEquivalent:"")
-            toWindows.target=self; toWindows.tag=Int(d.id); toWindows.isEnabled = !d.isDisconnected && !store.hostSwitchBusy && !store.connectionBusy
-            let toMac=menu.addItem(withTitle:"\(d.title) → 切回 Mac",action:#selector(switchMacMenu(_:)),keyEquivalent:"")
-            toMac.target=self; toMac.tag=Int(d.id); toMac.isEnabled=store.windowsBridge.paired && !store.hostSwitchBusy && !store.connectionBusy
-        }
-        menu.addItem(.separator()); menu.addItem(withTitle:"退出并恢复屏幕",action:#selector(quit),keyEquivalent:"q").target=self
-    }
     func registerRecoveryHotKey() {
         var event=EventTypeSpec(eventClass:OSType(kEventClassKeyboard),eventKind:UInt32(kEventHotKeyPressed))
         let context=Unmanaged.passUnretained(self).toOpaque()
-        let installed=InstallEventHandler(GetApplicationEventTarget(), { _,_,context in
-            guard let context else { return OSStatus(eventNotHandledErr) }
+        let installed=InstallEventHandler(GetApplicationEventTarget(), { _,eventRef,context in
+            var pressed = EventHotKeyID()
+            guard let context, let eventRef,
+                  GetEventParameter(eventRef, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
+                                    nil, MemoryLayout<EventHotKeyID>.size, nil, &pressed) == noErr,
+                  pressed.signature == 0x5350494c, pressed.id == 1 else { return OSStatus(eventNotHandledErr) }
             let app=Unmanaged<AppDelegate>.fromOpaque(context).takeUnretainedValue()
             Task { @MainActor in app.restoreAll() }
             return noErr
@@ -229,7 +284,7 @@ import DisplayCore
 }
 MainActor.assumeIsolated {
     let app=NSApplication.shared
-    let delegate=AppDelegate()
+    let delegate=AppDelegate(store: DisplayStore())
     app.delegate=delegate
     app.run()
 }

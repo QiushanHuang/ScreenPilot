@@ -6,11 +6,13 @@ public struct InputPresence:Equatable,Sendable {
     public init(keyboard:Bool,mouse:Bool) { self.keyboard=keyboard; self.mouse=mouse }
 }
 public struct InputArrivalGate {
+    public static let cooldown: TimeInterval = 5
     private var previous:Set<String>?
     private var pending=Set<String>()
     private var changedAt:TimeInterval=0
     private var lastFire:TimeInterval = -100
     public init() {}
+    var needsConfirmation: Bool { !pending.isEmpty }
     public mutating func reset() { previous=nil; pending.removeAll() }
 
     public static func matches(_ candidate:String, selection:String, anyPort:Bool) -> Bool {
@@ -25,7 +27,7 @@ public struct InputArrivalGate {
                 mode:mode,enabled:enabled,time:time)
     }
 
-    public mutating func observe(keyboards:Set<String>, mice:Set<String>, mode:InputTriggerMode, enabled:Bool,time:TimeInterval)->Bool {
+    public mutating func observe(keyboards:Set<String>, mice:Set<String>, mode:InputTriggerMode, enabled:Bool,time:TimeInterval, reattached:Set<String> = [])->Bool {
         let eligible:Set<String>
         switch mode {
         case .keyboard: eligible=keyboards
@@ -37,11 +39,11 @@ public struct InputArrivalGate {
         previous=eligible
         guard enabled, let old else { pending.removeAll(); return false }
         pending.formIntersection(eligible)
-        let arrivals=eligible.subtracting(old)
+        let arrivals=eligible.subtracting(old).union(eligible.intersection(reattached))
         if !arrivals.isEmpty { pending.formUnion(arrivals); changedAt=time }
         guard !pending.isEmpty,time-changedAt>=1 else { return false }
         pending.removeAll()
-        guard time-lastFire>=5 else { return false }
+        guard time-lastFire>=Self.cooldown else { return false }
         lastFire=time;return true
     }
 }

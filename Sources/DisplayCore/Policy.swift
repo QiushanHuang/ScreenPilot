@@ -4,13 +4,25 @@ public struct DeviceKey: Codable, Hashable, Sendable {
     public var uuid: String
     public var location: String
     public init(id: UInt32, uuid: String, location: String) { self.id = id; self.uuid = uuid; self.location = location }
+    public var hasPhysicalIdentity: Bool {
+        UUID(uuidString: uuid) != nil && uuid != "00000000-0000-0000-0000-000000000000" && !location.isEmpty
+    }
 }
 public enum ControlPolicy {
     public static func canWrite(_ target: DeviceKey, among devices: [DeviceKey]) -> Bool {
-        !target.uuid.isEmpty && !target.location.isEmpty &&
-        devices.filter { $0.id == target.id }.count == 1 &&
-        devices.filter { $0.uuid == target.uuid }.count == 1 &&
-        devices.filter { $0.location == target.location }.count == 1 && devices.contains(target)
+        guard !target.uuid.isEmpty, !target.location.isEmpty else { return false }
+        // Any device sharing even one field must be the unique exact match.
+        // This also rejects a replacement at the same port or display ID.
+        var found = false
+        for device in devices {
+            let id = device.id == target.id
+            let uuid = device.uuid == target.uuid
+            let location = device.location == target.location
+            guard id || uuid || location else { continue }
+            guard !found, id && uuid && location else { return false }
+            found = true
+        }
+        return found
     }
     public static func rawBrightness(percent: Double, maximum: Int) -> Int? {
         guard percent.isFinite, maximum > 0, maximum <= 65535 else { return nil }

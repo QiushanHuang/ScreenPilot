@@ -47,13 +47,21 @@ private final class BridgeExchange: @unchecked Sendable {
         connection=NWConnection(host:NWEndpoint.Host(host),port:NWEndpoint.Port(rawValue:UInt16(port))!,using:.tcp)
     }
     func start() {
-        queue.async {
-            let began=Date()
-            let timer=DispatchSource.makeTimerSource(queue:self.queue)
-            timer.schedule(deadline:.now()+0.25,repeating:0.25)
+        queue.async { [self] in
+            guard !self.permit.isCancelled else {
+                self.finish(.failure(CancellationError()))
+                return
+            }
+            self.permit.onCancellation { [weak self] in
+                self?.queue.async { [weak self] in self?.finish(.failure(CancellationError())) }
+            }
+            let timer = DispatchSource.makeTimerSource(queue: self.queue)
+            timer.schedule(deadline: .now() + self.action.timeout)
             timer.setEventHandler {
-                if self.permit.isCancelled { self.finish(.failure(CancellationError())) }
-                else if Date().timeIntervalSince(began)>self.action.timeout { self.finish(.failure(BridgeFailure("Windows 请求超时；可能已执行，请观察屏幕后再试"))) }
+                let message = self.action == .switchToMac
+                    ? "Windows 请求超时，可能已执行，请观察屏幕后再试"
+                    : "Windows 连接超时，请检查网络与配对"
+                self.finish(.failure(BridgeFailure(message)))
             }
             self.timer=timer; timer.resume()
             self.connection.stateUpdateHandler={ state in
@@ -67,6 +75,7 @@ private final class BridgeExchange: @unchecked Sendable {
         }
     }
     func sendRequest() {
+        guard continuation != nil, !permit.isCancelled else { return }
         let stamp=String(Int(Date().timeIntervalSince1970))
         let signature=BridgeProtocol.signature(key:key,timestamp:stamp,nonce:nonce,method:action.method,path:action.path)
         let request="\(action.method) \(action.path) HTTP/1.1\r\nHost: \(host):\(port)\r\nContent-Length: 0\r\nX-SP-Time: \(stamp)\r\nX-SP-Nonce: \(nonce)\r\nX-SP-Signature: \(signature)\r\nConnection: close\r\n\r\n"
@@ -75,7 +84,9 @@ private final class BridgeExchange: @unchecked Sendable {
         })
     }
     func receive() {
+        guard continuation != nil, !permit.isCancelled else { return }
         connection.receive(minimumIncompleteLength:1,maximumLength:8192) { bytes,_,complete,error in
+            guard self.continuation != nil else { return }
             if let bytes { self.data.append(bytes) }
             if self.data.count>8192 { self.finish(.failure(BridgeFailure("Windows 返回数据超出限制"))); return }
             if self.parse() { return }

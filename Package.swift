@@ -7,5 +7,6 @@ let package = Package(name: "ScreenPilot", platforms: [.macOS(.v14)], products: 
     .target(name: "DisplayCore"),
     .executableTarget(name: "ConnectionGuard", dependencies: ["DisplayCore"]),
     .executableTarget(name: "ScreenPilot", dependencies: ["DisplayCore"]),
-    .testTarget(name: "DisplayCoreTests", dependencies: ["DisplayCore"])
+    .testTarget(name: "DisplayCoreTests", dependencies: ["DisplayCore"]),
+    .testTarget(name: "ScreenPilotTests", dependencies: ["ScreenPilot", "DisplayCore"])
 ], swiftLanguageModes: [.v5])

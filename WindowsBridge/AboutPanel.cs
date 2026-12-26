@@ -17,24 +17,17 @@ public static partial class ScreenPilotBridge {
     }
     static void PopulateAbout(FlowLayoutPanel panel) {
         panel.Controls.Add(new Label { Text="屏幕管家 · ScreenPilot",AutoSize=true,Font=new Font("Segoe UI",18,FontStyle.Bold),Margin=new Padding(0,0,0,12) });
-        panel.Controls.Add(new Label { Text="Windows 版  "+ProductVersion,AutoSize=true });
+        panel.Controls.Add(new Label { Text="Windows 伴侣  "+ProductVersion,AutoSize=true });
+        panel.Controls.Add(new Label { Text="本机切换共享显示器的输入源，配对 Mac 后可使用 USB 联动。",AutoSize=true,MaximumSize=new Size(580,0),Margin=new Padding(0,4,0,12) });
         panel.Controls.Add(new Label { Text="开发与版权：QiushanHuang\n© 2026 QiushanHuang",AutoSize=true,Margin=new Padding(0,0,0,8) });
-        var link=new LinkLabel { Text="github.com/QiushanHuang",AutoSize=true,LinkColor=Color.FromArgb(13,110,87),Margin=new Padding(0,0,0,18) };
+        const string project="https://github.com/QiushanHuang/ScreenPilot";
+        var link=new LinkLabel { Text="在 GitHub 查看使用说明和更新",AccessibleName="在浏览器打开 ScreenPilot 项目",AutoSize=true,LinkColor=Color.FromArgb(13,110,87),Margin=new Padding(0,0,0,18) };
         link.LinkClicked+=delegate {
-            try { Process.Start(new ProcessStartInfo("https://github.com/QiushanHuang") { UseShellExecute=true }); }
-            catch { MessageBox.Show("无法打开浏览器。请访问 https://github.com/QiushanHuang", "屏幕管家",MessageBoxButtons.OK,MessageBoxIcon.Information); }
+            try { using(Process.Start(new ProcessStartInfo(project) { UseShellExecute=true })) { } }
+            catch { MessageBox.Show("无法打开浏览器。请访问 "+project, "屏幕管家",MessageBoxButtons.OK,MessageBoxIcon.Information); }
         };
         panel.Controls.Add(link);
         panel.Controls.Add(new Label { Text="第三方说明与许可",AutoSize=true,Font=new Font("Segoe UI",11,FontStyle.Bold) });
-        panel.Controls.Add(new TextBox { Text=ThirdPartyNotices(),Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Vertical,Width=580,Height=180,BorderStyle=BorderStyle.FixedSingle,BackColor=Color.White,WordWrap=true });
-    }
-    static void ShowAbout(IWin32Window owner) {
-        using(var icon=BrandIcon())
-        using(var form=new Form { Text="关于屏幕管家",Icon=icon,ClientSize=new Size(650,560),MinimumSize=new Size(650,560),StartPosition=FormStartPosition.CenterParent,Font=new Font("Segoe UI",10),MinimizeBox=false,ShowInTaskbar=false,BackColor=Color.White,AutoScaleMode=AutoScaleMode.Dpi }) {
-            var panel=new FlowLayoutPanel { Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,AutoScroll=true,Padding=new Padding(24) };
-            PopulateAbout(panel);
-            var close=new Button { Text="关闭",Dock=DockStyle.Bottom,Height=38,DialogResult=DialogResult.Cancel };
-            form.Controls.Add(panel);form.Controls.Add(close);form.CancelButton=close;form.ShowDialog(owner);
-        }
+        panel.Controls.Add(new TextBox { Text=ThirdPartyNotices(),AccessibleName="第三方说明与许可",Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Vertical,Width=580,Height=180,BorderStyle=BorderStyle.FixedSingle,BackColor=Color.White,WordWrap=true });
     }
 }
