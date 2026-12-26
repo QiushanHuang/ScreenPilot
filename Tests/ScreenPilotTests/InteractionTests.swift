@@ -183,9 +183,15 @@ import XCTest
         let d = store.displays[2]
         let unchanged = store.displays.prefix(2).map(\.brightness)
         let brightness = try slider(for: d)
-        XCTAssertTrue(brightness.accessibilityPerformDecrement?() == true)
+        let before = d.brightness
+        XCTAssertEqual(before, 100)
+        XCTAssertEqual(d.shade.dimPercent, before)
+        // A native macOS 15 slider can return false after applying the
+        // decrement. Invoke it exactly once and check both observable effects.
+        let reported = try XCTUnwrap(brightness.accessibilityPerformDecrement?())
         try await settle()
-        XCTAssertLessThan(d.brightness, 100)
+        XCTAssertLessThan(d.brightness, before, "No change after AX decrement (reported \(reported))")
+        XCTAssertEqual(d.shade.dimPercent, d.brightness, accuracy: 0.0001)
         XCTAssertEqual(store.displays.prefix(2).map(\.brightness), unchanged)
         try await press("display.3.blackout")
         try await settle()
