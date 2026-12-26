@@ -85,11 +85,16 @@ import XCTest
         XCTAssertEqual(display.input, 18)
         XCTAssertTrue(display.powerSupported)
         XCTAssertEqual(display.power, 1)
+        let diagnostics = display.probeDetail.components(separatedBy: "\n")
+        XCTAssertEqual(diagnostics.first, "亮度  42 / 100")
+        XCTAssertTrue(diagnostics.contains("输入  " + inputName(18)))
+        XCTAssertEqual(diagnostics.last, "电源  读回正常，实际结果需观察")
         XCTAssertFalse(display.probing)
         display.tuning.ddcEnabled = false
         await store.inspectDisplay(display)
         XCTAssertTrue(display.readings.isEmpty)
         XCTAssertNil(display.hardwarePercent)
+        XCTAssertFalse(display.probeDetail.contains("输入  "))
         XCTAssertFalse(display.inputSupported)
         XCTAssertFalse(display.powerSupported)
         count = 0

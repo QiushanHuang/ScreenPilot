@@ -156,21 +156,25 @@ extension DisplayStore {
                 }
                 return "\(channel.label)  " + (feature?.error ?? "未通过读回或范围检查")
             }
-            let responseIssue = [result.brightness, result.volume, result.contrast].compactMap { $0?.error }.first {
-                $0.contains("0xe0114000")
+            var lines: [String] = []
+            lines.reserveCapacity(7)
+            let readings: [FeatureRead?] = [result.brightness, result.volume, result.contrast]
+            if readings.contains(where: { $0?.error?.contains("0xe0114000") == true }) {
+                lines.append("系统已识别这块屏幕，但此连接未能传递控制请求。若 DDC/CI 已开启，可尝试直连 DisplayPort。")
             }
-            let linkNote = responseIssue == nil ? nil : "系统已识别这块屏幕，但此连接未能传递控制请求。若 DDC/CI 已开启，可尝试直连 DisplayPort。"
-            let details = [
-                linkNote,
-                display.isExternalHDR ? "HDR 已开启  ·  当前使用" + display.brightnessMethod : nil,
-                detail(.brightness, result.brightness), detail(.volume, result.volume),
-                detail(.contrast, result.contrast),
-                features.contains("input")
-                    ? "输入  " + (display.inputSupported ? inputName(display.input) : result.input?.error ?? "不适用") : nil,
-                features.contains("power")
-                    ? "电源  " + (display.powerSupported ? "读回正常，实际结果需观察" : result.power?.error ?? "不适用") : nil,
-            ].compactMap { $0 }.joined(separator: "\n")
-            display.publishIfChanged(\.probeDetail, details)
+            if display.isExternalHDR { lines.append("HDR 已开启  ·  当前使用" + display.brightnessMethod) }
+            if let text = detail(.brightness, result.brightness) { lines.append(text) }
+            if let text = detail(.volume, result.volume) { lines.append(text) }
+            if let text = detail(.contrast, result.contrast) { lines.append(text) }
+            if features.contains("input") {
+                let input = display.inputSupported ? inputName(display.input) : (result.input?.error ?? "不适用")
+                lines.append("输入  " + input)
+            }
+            if features.contains("power") {
+                let power = display.powerSupported ? "读回正常，实际结果需观察" : (result.power?.error ?? "不适用")
+                lines.append("电源  " + power)
+            }
+            display.publishIfChanged(\.probeDetail, lines.joined(separator: "\n"))
         } catch {
             guard epoch == generation, !Task.isCancelled else { return }
             clearHardwareReadings(display)
